@@ -6,6 +6,7 @@
 *.known-good-backup
 *.pem
 secret.mystic
+*wallet*.json
 
 # ─────────────────────────────────────────────────────────────
 #  Runtime state — DBs, logs, telemetry, forged tools (per-user,
