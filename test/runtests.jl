@@ -29,3 +29,4 @@ end
 include("test_a2a_discovery.jl")
 include("test_a2a_billing.jl")
 include("test_a2a_protocol.jl")
+include("test_split_weights.jl")
