@@ -6,6 +6,7 @@ haskey(ENV, "JULIA_PYTHONCALL_EXE") || (ENV["JULIA_PYTHONCALL_EXE"] = "python")
 include("JLEngine/Types.jl")
 include("JLEngine/Config.jl")
 include("JLEngine/MPF.jl")
+include("JLEngine/Capsule.jl")
 include("JLEngine/Signals.jl")
 include("JLEngine/Behavior.jl")
 include("JLEngine/Rhythm.jl")
@@ -46,6 +47,11 @@ export EngineConfig,
     load_mpf_registry,
     load_agent_file,
     get_llm_boot_prompt,
+    AGENT_CAPSULE_VERSION,
+    validate_agent_capsule,
+    encode_agent_capsule,
+    decode_agent_capsule,
+    build_agent_capsule,
     score,
     derive_trigger,
     behavior_intensity,

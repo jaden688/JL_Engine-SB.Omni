@@ -6,7 +6,8 @@ Snapshot: 2026-10-15. Target: jaden688/JL_Engine-SB.Omni, base/default main comm
 
 | Change | Provenance | Reason and destination | Validation |
 |---|---|---|---|
-| New optional Julia split-weight CPU reference | Authored in integration branch; no upstream source copied | research/split_weights/ defines contiguous balanced row shards, metadata checks, reassembly, and serial output-shard multiply. Kept outside src/JLEngine/ because no upstream weight-splitting implementation was verified. | test/test_split_weights.jl: 11 assertions; full Pkg.test(): 78/78; 512x512 benchmark recorded in split-weight architecture doc. |
+| New optional Julia split-weight CPU reference | Authored in integration branch; no upstream source copied | research/split_weights/ defines contiguous balanced row shards, metadata checks, reassembly, and serial output-shard multiply. Kept outside src/JLEngine/ because no upstream weight-splitting implementation was verified. | test/test_split_weights.jl: 11 assertions; initial full Pkg.test(): 78/78 (current suite 91/91); 512x512 benchmark recorded in split-weight architecture doc. |
+| Draft MPF capsule transport boundary | Authored in integration branch using existing JSON3 dependency | src/JLEngine/Capsule.jl builds capsules with full caller-supplied MPF profiles and performs structural validation plus JSON encode/decode. It does not activate endpoints, resolve secrets, import to a running engine, or restore state. | test/test_mpf_capsule.jl: 13 assertions; current full Pkg.test(): 91/91; example separately passes JSON Schema validation. |
 | Audit and research documentation | Authored from read-only repository and branch inspections | audit/, docs/, and research/tensor_fusion/ source pointer preserve source SHA/blob/license and evidence without copying restricted implementation. | Evidence separated from tests and gaps. |
 
 ## Rejected or deferred
@@ -26,4 +27,5 @@ Snapshot: 2026-10-15. Target: jaden688/JL_Engine-SB.Omni, base/default main comm
 ## Integration risks
 
 The source endpoint is over a shared engine, not isolated per-agent inference. Existing Julia and .NET loops both set 30 tool iterations and 4 repeat calls, but their repeat thresholds differ: Julia stops at streak >= 4, while the inspected C# check stops after > 4. Keep current host behavior pending parity fixtures. No license-unverified external code was copied.
+
 

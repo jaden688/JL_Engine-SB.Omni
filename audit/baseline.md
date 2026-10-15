@@ -12,3 +12,7 @@ The account inventory contains 79 repositories. The repository metadata endpoint
 - Per-agent HTTP API candidate: `upgrades/AgentAPI.jl` is not wired by the base boot. Its request handler calls `process_turn`, while the current core exports `run_turn!`; it only has an IP allowlist and no credential authentication. `upgrades/AgentAPI_Integration.jl` edits `src/App.jl` by string replacement and is not acceptable as production integration.
 
 The current `test/runtests.jl` exercises code execution and A2A behavior. It does not cover MPF round trips, per-agent HTTP isolation/authentication, tool authorization, concurrency, or split-weight operations.
+
+## Integration-branch verification update
+
+After the baseline, the integration branch added a CPU split-weight reference and draft MPF capsule transport. The latest Julia package run passed 91/91 assertions across six sets: execute_code 7, A2A discovery 24, A2A billing 7, A2A protocol 29, split weight 11, and capsule transport 13. The capsule example also passed Python jsonschema Draft 2020-12 schema validation. This does not validate runtime import/restore, endpoints, remote authentication, or model backends.

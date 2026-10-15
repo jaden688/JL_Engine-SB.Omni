@@ -4,7 +4,7 @@ Snapshot date: 2026-10-15. Repository names, default SHAs, branches, languages, 
 
 | Repository | Capability / candidate source paths | Winner and decision | Target / verification |
 |---|---|---|---|
-| JL_Engine-SB.Omni | Julia runtime src/JLEngine core modules; BYTE/src/BYTE.jl; a2a_server.jl; mcp_server/server.py | Canonical base at 9bd604e1fcee7eb40f462734d2e8d492e5ad3886 | Keep Julia host and behavior; baseline 67/67, integration branch 78/78 |
+| JL_Engine-SB.Omni | Julia runtime src/JLEngine core modules; BYTE/src/BYTE.jl; a2a_server.jl; mcp_server/server.py; new src/JLEngine/Capsule.jl | Canonical base at 9bd604e1fcee7eb40f462734d2e8d492e5ad3886 | Keep Julia host and behavior; baseline 67/67, current integration branch 91/91 |
 | JL_AI | src/JLEngine/AutoIngest.jl; upgrades/AgentAPI.jl; upgrades/AgentAPI_Integration.jl; src/JLEngine/Core.jl and MPF.jl | No file winner over base. AutoIngest and AgentAPI blobs match; Core/MPF diverge and remove base behavior. SHA f6905f721ebd17a7a20bfc3b5c3d2fe6a591bbeb | No import; endpoint remains gap. Static comparison only |
 | mpf-open-standard | schema/mpf-v5.json, schema/mpf-v6.json, Python schema copies, validator/runtime | No import. All schema blobs match; nominal v6 still declares v5; repo license is PolyForm Noncommercial 1.0.0 | Independent draft capsule contract in docs/MPF_AGENT_CAPSULE.md; no schema copied |
 | JulianMetaMorph | src/julian_metamorph/quarry.py, skill forge sources | Existing nested quarry and forge blobs match standalone. No repo license file identified; no duplicate import | Adapter/provenance work deferred; static comparison |
@@ -25,7 +25,7 @@ Snapshot date: 2026-10-15. Repository names, default SHAs, branches, languages, 
 ## Canonical decisions
 
 - Keep the target Julia core and BYTE tool loop as the host contract. Python platform runtimes remain potential out-of-process adapters; .NET behavior is a comparison source only.
-- Preserve full agent behavior in MPF. Current profiles load identity, behavior, tools, backend and memory policy; endpoint declarations, portable tool contracts, secret references, and versioned migration are not established as a complete capsule contract.
+- Preserve full agent behavior in MPF. Current profiles load identity, behavior, tools, backend and memory policy. A draft capsule and structural JSON transport exist; tool normalization, JSON Schema conformance in Julia, endpoint activation, state restore, and version migration remain open.
 - No safe credential-authenticated per-agent HTTP API is currently wired. allowed_ips is not authentication. No remote listener was started.
 - Keep split-weight work optional. The only accepted code in this branch is a new Julia CPU reference harness; no upstream source was copied.
 ## Complete 79-repository disposition register

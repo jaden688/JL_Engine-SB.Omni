@@ -8,7 +8,7 @@ Client UI, A2A and MCP surfaces call the Julia JLEngine host. The host applies b
 
 ## Agent application and model host
 
-MPF profile data selects identity, behavioral instructions, tool capabilities, memory policy, and backend configuration. The model host executes inference. These are separate portability units: a capsule can describe an agent application while requiring a remote or local inference host. Agent-specific state must be keyed by stable agent ID. Runtime artifacts and model weights are optional references and must carry hashes and license metadata.
+MPF profile data selects identity, behavioral instructions, tool capabilities, memory policy, and backend configuration. The model host executes inference. These are separate portability units: a capsule can describe an agent application while requiring a remote or local inference host. Agent-specific state must be keyed by stable agent ID. Runtime artifacts and model weights are optional references and must carry hashes and license metadata. Julia provides a draft capsule builder and structural JSON round-trip; runtime activation and state restore remain unimplemented.
 
 ## Ingestion, tools, and evidence
 
