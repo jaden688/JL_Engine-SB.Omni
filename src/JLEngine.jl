@@ -17,6 +17,7 @@ include("JLEngine/State.jl")
 include("JLEngine/AgentManager.jl")
 include("JLEngine/Backends.jl")
 include("JLEngine/Core.jl")
+include("JLEngine/AgentAPI.jl")
 include("App.jl")
 
 export EngineConfig,
@@ -58,6 +59,12 @@ export EngineConfig,
     build_agent_capsule,
     export_agent_capsule,
     restore_agent_capsule!,
+    AgentAPIConfig,
+    AgentAPIServer,
+    agent_api_config,
+    start_agent_api!,
+    close_agent_api!,
+    agent_api_port,
     score,
     derive_trigger,
     behavior_intensity,
