@@ -44,4 +44,34 @@ println("serial_sharded_seconds_per_call=$(sharded_time / iterations)")
 println("serial_sharded_over_unsplit=$(sharded_time / baseline_time)")
 println("weight_array_bytes=$(sizeof(weights))")
 println("plan_bytes=$(Base.summarysize(weights_plan))")
-println("scope=single-process CPU reference; timings are not device or production benchmarks")
+
+# A two-layer end-to-end CPU reference run. This keeps the same layer math and
+# compares only how each weight matrix is partitioned.
+layers = [weights, copy(weights)]
+layer_baseline = layerwise_forward(layers, inputs; partitions=1)
+layer_sharded = layerwise_forward(layers, inputs; partitions=fill(parts, length(layers)))
+layer_error = maximum(abs, layer_sharded .- layer_baseline)
+isapprox(layer_sharded, layer_baseline; atol=5f-5, rtol=5f-5) || error("layerwise sharded output differs from baseline")
+layer_baseline_time = @elapsed for _ in 1:iterations
+    layerwise_forward(layers, inputs; partitions=1)
+end
+layer_sharded_time = @elapsed for _ in 1:iterations
+    layerwise_forward(layers, inputs; partitions=fill(parts, length(layers)))
+end
+tensor_sharded = linear_tensor_shards(weights, inputs, parts)
+tensor_error = maximum(abs, tensor_sharded .- baseline)
+isapprox(tensor_sharded, baseline; atol=5f-5, rtol=5f-5) || error("tensorwise sharded output differs from baseline")
+tensor_time = @elapsed for _ in 1:iterations
+    linear_tensor_shards(weights, inputs, parts)
+end
+
+println("layer_count=$(length(layers)) layerwise_max_abs_error=$layer_error")
+println("layerwise_unsplit_seconds_per_call=$(layer_baseline_time / iterations)")
+println("layerwise_row_sharded_seconds_per_call=$(layer_sharded_time / iterations)")
+println("layerwise_row_sharded_over_unsplit=$(layer_sharded_time / layer_baseline_time)")
+println("layerwise_examples_per_second_unsplit=$(length(layers) * batch_columns * iterations / layer_baseline_time)")
+println("layerwise_examples_per_second_sharded=$(length(layers) * batch_columns * iterations / layer_sharded_time)")
+println("tensorwise_max_abs_error=$tensor_error")
+println("tensorwise_seconds_per_call=$(tensor_time / iterations)")
+println("tensorwise_over_unsplit=$(tensor_time / baseline_time)")
+println("scope=single-process CPU reference; no GPU backend, production model, or distributed device execution is measured")

@@ -1,6 +1,6 @@
 # Remaining Gaps and Evidence Boundaries
 
-This is an audit/integration branch, not a production-ready declaration. The target baseline passed 67/67 assertions; the latest full branch suite passes 207/207 assertions. The account inventory is complete for the 79 repositories visible on 2026-10-15, but source validation and tests are not exhaustive for every repo.
+This is an audit/integration branch, not a production-ready declaration. The target baseline passed 67/67 assertions; the latest full branch suite passes 214/214 assertions. The account inventory is complete for the 79 repositories visible on 2026-10-15, but source validation and tests are not exhaustive for every repo.
 
 ## Not implemented or not verified
 
