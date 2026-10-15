@@ -25,6 +25,7 @@ mutable struct JLEngineCore
     # Cognitive callback — set by BYTE.init() to push live engine state to UI terminal.
     # Signature: fn(snapshot::Dict, event::Symbol) -> nothing
     cognitive_callback::Any
+    telemetry_sink::Any
 end
 
 function JLEngineCore(config::EngineConfig=EngineConfig())
@@ -60,6 +61,7 @@ function JLEngineCore(config::EngineConfig=EngineConfig())
         "flop",
         0.5,
         nothing,    # cognitive_callback — installed by BYTE.init()
+        nothing,    # telemetry_sink — optional structured event consumer
     )
     set_agent!(engine, config.default_agent_name)
     return engine
@@ -169,7 +171,10 @@ function set_cognitive_callback!(engine::JLEngineCore, fn)
     return
 end
 
+set_telemetry_sink!(engine::JLEngineCore, fn) = (engine.telemetry_sink = fn; engine)
+
 function set_agent!(engine::JLEngineCore, agent_name::AbstractString)
+    previous_name = engine.current_agent_name
     selected_name = haskey(engine.mpf_profiles, agent_name) ? String(agent_name) : engine.config.default_agent_name
     profile = get(engine.mpf_profiles, selected_name, nothing)
     profile === nothing && return false
@@ -201,6 +206,19 @@ function set_agent!(engine::JLEngineCore, agent_name::AbstractString)
     else
         _restore_agent_runtime_state!(engine, saved_state)
     end
+    _emit_telemetry!(engine.telemetry_sink, telemetry_event(
+        "mpf_profile_activated";
+        agent_id=lowercase(replace(selected_name, r"[^A-Za-z0-9._-]" => "-")),
+        agent_name=selected_name,
+        state_snapshot=Dict("runtime_schema" => MPF_RUNTIME_PROFILE_VERSION, "source_profile" => profile.agent_file),
+    ))
+    previous_name != selected_name && _emit_telemetry!(engine.telemetry_sink, telemetry_event(
+        "agent_state_transition";
+        agent_id=lowercase(replace(selected_name, r"[^A-Za-z0-9._-]" => "-")),
+        agent_name=selected_name,
+        result="activated",
+        state_snapshot=Dict("behavior" => export_snapshot(engine.state_manager), "gait" => engine.current_gait, "rhythm_mode" => engine.current_rhythm_mode),
+    ))
     return true
 end
 
@@ -345,7 +363,7 @@ end
 
 get_llm_boot_prompt(engine::JLEngineCore, target::AbstractString="generic_llm") = get_llm_boot_prompt(engine.current_agent_data, target)
 
-function run_turn!(engine::JLEngineCore, user_message::AbstractString; agent_name=nothing, backend_id=nothing, backend_overrides=nothing)
+function run_turn!(engine::JLEngineCore, user_message::AbstractString; agent_name=nothing, backend_id=nothing, backend_overrides=nothing, request_id=nothing, turn_id=string(uuid4()))
     snapshot = analyze_turn!(engine, user_message; agent_name=agent_name)
     messages = _build_messages(engine, user_message, snapshot)
     sampling_bias = get(snapshot, "mpf_sampling_bias", Dict{String, Any}())
@@ -374,7 +392,29 @@ function run_turn!(engine::JLEngineCore, user_message::AbstractString; agent_nam
     else
         get_brain_backend()
     end
-    reply, backend_meta = generate(backend, messages; options=options)
+    model = String(get(backend.config, "model", get(backend.config, "model_name", "")))
+    _emit_telemetry!(engine.telemetry_sink, telemetry_event(
+        "backend_request_started"; request_id=request_id, agent_id=lowercase(replace(engine.current_agent_name, r"[^A-Za-z0-9._-]" => "-")),
+        agent_name=engine.current_agent_name, turn_id=turn_id, model=model, status="started",
+    ))
+    backend_started = time()
+    local reply, backend_meta
+    try
+        reply, backend_meta = generate(backend, messages; options=options)
+    catch error
+        _emit_telemetry!(engine.telemetry_sink, telemetry_event(
+            "backend_request_failed"; request_id=request_id, agent_id=lowercase(replace(engine.current_agent_name, r"[^A-Za-z0-9._-]" => "-")),
+            agent_name=engine.current_agent_name, turn_id=turn_id, model=model, duration_ms=(time() - backend_started) * 1000,
+            exception=error, status="error",
+        ))
+        rethrow()
+    end
+    _emit_telemetry!(engine.telemetry_sink, telemetry_event(
+        "backend_request_completed"; request_id=request_id, agent_id=lowercase(replace(engine.current_agent_name, r"[^A-Za-z0-9._-]" => "-")),
+        agent_name=engine.current_agent_name, turn_id=turn_id, model=String(get(backend_meta, "model", model)),
+        duration_ms=(time() - backend_started) * 1000, status=get(backend_meta, "error", nothing) === nothing ? "ok" : "error",
+        state_snapshot=Dict("behavior" => get(snapshot, "behavior_state", Dict{String, Any}()), "gait" => engine.current_gait, "rhythm_mode" => engine.current_rhythm_mode),
+    ))
     context = record_turn!(engine, user_message, reply; snapshot=snapshot)
 
     # ── Cognitive hook: full turn complete ─────────────────────────────

@@ -12,9 +12,11 @@ MPF profile data selects identity, behavioral instructions, tool capabilities, m
 
 ## Ingestion, tools, and evidence
 
-Julia AutoIngest uses repository indexing and SQLite FTS. JulianMetaMorph includes separate quarry and provenance-backed forge code; equivalent files already exist nested in the target. A future adapter should return provenance-bearing records and require sanctioned promotion before activation.
+Julia AutoIngest uses repository indexing and SQLite FTS. JulianMetaMorph includes a separate quarry and provenance-backed forge. BYTE can query Julian's local allow-listed scout or run its existing hunt CLI; the Julia adapter returns repository/path/license/allow status and explicitly does not activate code. Missing source SHAs are recorded as unavailable. Promotion from a candidate into BYTE's forge remains a separate operator-reviewed step.
 
-The BYTE tool registry and platform tool forges should converge on one contract containing tool ID/version, input/output schema, host permission requirements, provenance, and test receipt. The operator retains ownership of host execution. Remote listeners and privileged actions require explicit operator consent and destination authorization.
+BYTE's live forge persists tool version, host-code-execution permission requirement, provenance, source SHA-256, and a validation receipt; its live dispatch and clean-process recovery test pass through Julia `invokelatest`. The registry still has global BYTE visibility rather than per-agent scope, and the declared permission requirement is not an approval sandbox. The operator retains ownership of host execution. Remote listeners and privileged actions require explicit operator consent and destination authorization.
+
+`jl-engine-event/v1` provides request/agent/turn/model/tool identifiers, argument fingerprints, duration, bounded state snapshots, exception summaries, source SHA, and approval metadata. Core backend/API events and BYTE tool traces use this shape; BYTE tool arguments/results are omitted from the new events. Capsule functions emit through the optional sink, but migration and split experiments do not yet emit events. Durable replay, shared SQLite persistence across surfaces, and provider-equivalence traces remain incomplete.
 
 ## Research boundary
 

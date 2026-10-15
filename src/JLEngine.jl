@@ -5,7 +5,9 @@ haskey(ENV, "JULIA_PYTHONCALL_EXE") || (ENV["JULIA_PYTHONCALL_EXE"] = "python")
 
 include("JLEngine/Types.jl")
 include("JLEngine/Config.jl")
+include("JLEngine/Telemetry.jl")
 include("JLEngine/MPF.jl")
+include("JLEngine/JulianAdapter.jl")
 include("JLEngine/Capsule.jl")
 include("JLEngine/Signals.jl")
 include("JLEngine/Behavior.jl")
@@ -51,6 +53,8 @@ export EngineConfig,
     migrate_mpf_profile,
     MPF_RUNTIME_PROFILE_VERSION,
     mpf_tool_contracts,
+    normalize_julian_results,
+    scout_julian_quarry,
     get_llm_boot_prompt,
     AGENT_CAPSULE_VERSION,
     validate_agent_capsule,
@@ -59,6 +63,9 @@ export EngineConfig,
     build_agent_capsule,
     export_agent_capsule,
     restore_agent_capsule!,
+    JL_TELEMETRY_SCHEMA,
+    telemetry_event,
+    set_telemetry_sink!,
     AgentAPIConfig,
     AgentAPIServer,
     agent_api_config,

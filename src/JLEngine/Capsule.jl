@@ -242,6 +242,11 @@ function export_agent_capsule(engine, path::AbstractString;
     open(abspath(path), "w") do io
         write(io, encode_agent_capsule(capsule))
     end
+    _emit_telemetry!(engine.telemetry_sink, telemetry_event(
+        "capsule_exported";
+        agent_id=String(agent_id), agent_name=name,
+        state_snapshot=Dict("capsule_version" => AGENT_CAPSULE_VERSION, "memory_artifact" => basename(memory_path)),
+    ))
     return capsule
 end
 
@@ -303,6 +308,11 @@ function restore_agent_capsule!(engine, path::AbstractString;
     set_agent!(engine, name) || throw(ArgumentError("Unable to activate imported agent $name"))
     engine.agent_runtime_states[name] = runtime_state
     _restore_agent_runtime_state!(engine, runtime_state)
+    _emit_telemetry!(engine.telemetry_sink, telemetry_event(
+        "capsule_imported";
+        agent_id=id, agent_name=name,
+        state_snapshot=Dict("capsule_version" => capsule["capsule_version"], "source_schema_version" => mpf["source_schema_version"]),
+    ))
     return Dict{String, Any}(
         "agent_id" => id,
         "agent_name" => name,

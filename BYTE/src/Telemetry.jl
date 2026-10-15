@@ -11,6 +11,7 @@ Append-only. Never truncates. Safe for concurrent WS connections (file-level loc
 """
 
 using JSON, Dates
+using SHA
 
 # ── State ───────────────────────────────────────────────────────────────────
 const _telem_lock    = ReentrantLock()
@@ -221,32 +222,40 @@ function log_api_response(model, status, body_len, loop_iter;
     ))
 end
 
-function log_tool_call(name, args, loop_iter)
-    safe_args = try JSON.parse(JSON.json(args)) catch; Dict("_raw" => string(args)) end
-    # Redact large fields like code blobs
-    if haskey(safe_args, "content") && length(string(get(safe_args, "content", ""))) > 200
-        safe_args["content"] = first(string(safe_args["content"]), 200) * "...[truncated]"
+function log_tool_call(name, args, loop_iter; agent="")
+    envelope = if isdefined(Main, :JLEngine) && isdefined(Main.JLEngine, :telemetry_event)
+        Main.JLEngine.telemetry_event("tool_execution_started";
+            agent_name=string(agent), turn_id=string(_turn_counter[]),
+            tool_id=string(name), arguments=args, status="started")
+    else
+        Dict{String,Any}(
+            "schema" => "jl-engine-event/v1", "event" => "tool_execution_started",
+            "tool_id" => string(name), "turn_id" => string(_turn_counter[]),
+            "arguments_fingerprint" => bytes2hex(sha256(codeunits(JSON.json(args)))),
+            "status" => "started",
+        )
     end
-    log_event("tool_call", Dict{String,Any}(
-        "tool_name" => name,
-        "loop_iter" => loop_iter,
-        "args"      => safe_args,
-    ))
+    envelope["loop_iter"] = Int(loop_iter)
+    log_event("tool_execution_started", envelope)
 end
 
-function log_tool_result(name, result, loop_iter; elapsed_ms=0)
-    safe_result = try JSON.parse(JSON.json(result)) catch; Dict("_raw" => string(result)) end
-    result_str = JSON.json(safe_result)
-    if length(result_str) > 500
-        safe_result = Dict("_truncated" => first(result_str, 500) * "...")
+function log_tool_result(name, result, loop_iter; elapsed_ms=0, agent="")
+    is_error = result isa AbstractDict && haskey(result, "error")
+    envelope = if isdefined(Main, :JLEngine) && isdefined(Main.JLEngine, :telemetry_event)
+        Main.JLEngine.telemetry_event(is_error ? "tool_execution_failed" : "tool_execution_completed";
+            agent_name=string(agent), turn_id=string(_turn_counter[]),
+            tool_id=string(name), result=is_error ? "error" : "ok", duration_ms=elapsed_ms,
+            status=is_error ? "error" : "ok")
+    else
+        Dict{String,Any}(
+            "schema" => "jl-engine-event/v1",
+            "event" => is_error ? "tool_execution_failed" : "tool_execution_completed",
+            "tool_id" => string(name), "turn_id" => string(_turn_counter[]),
+            "duration_ms" => Float64(elapsed_ms), "status" => is_error ? "error" : "ok",
+        )
     end
-    log_event("tool_result", Dict{String,Any}(
-        "tool_name"  => string(name),
-        "loop_iter"  => Int(loop_iter),
-        "elapsed_ms" => Int(elapsed_ms),
-        "result"     => safe_result,
-        "is_error"   => haskey(safe_result, "error"),
-    ))
+    envelope["loop_iter"] = Int(loop_iter)
+    log_event(string(envelope["event"]), envelope)
 end
 
 function log_turn_complete(user_text, reply_len, loop_iters, elapsed_ms)

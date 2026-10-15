@@ -1,7 +1,7 @@
 haskey(ENV, "JULIA_CONDAPKG_BACKEND") || (ENV["JULIA_CONDAPKG_BACKEND"] = "Null")
 haskey(ENV, "JULIA_PYTHONCALL_EXE") || (ENV["JULIA_PYTHONCALL_EXE"] = "python")
 
-using SQLite, DataFrames, Dates, JSON, HTTP, Base64
+using SQLite, DataFrames, Dates, JSON, HTTP, Base64, SHA
 
 # Python is optional: without it the engine runs fine, just with browser/
 # Python-backed tools disabled. PythonCall must NOT be loaded at include/
@@ -281,7 +281,7 @@ function _load_dynamic_tools!(root::String)
                 if isdefined(@__MODULE__, fn_sym)
                     # Use invokelatest wrapper to satisfy Julia 1.12 world age semantics
                     local _sym = fn_sym
-                    TOOL_MAP[name] = (args) -> Base.invokelatest(getfield(@__MODULE__, _sym), args)
+                    TOOL_MAP[name] = (args) -> Base.invokelatest(() -> getfield(@__MODULE__, _sym)(args))
                     filter!(e -> e["name"] != name, DYNAMIC_SCHEMA)
                     push!(DYNAMIC_SCHEMA, Dict{String,Any}(
                         "name"        => name,
@@ -829,7 +829,18 @@ function tool_forge_new_tool(args)
     try
         name        = string(args["name"])
         code        = string(args["code"])
+        occursin(r"^[a-z][a-z0-9_]{0,63}$", name) ||
+            return Dict("error" => "FORGE REJECTED — tool name must match [a-z][a-z0-9_]{0,63}.")
         description = string(get(args, "description", "Dynamically forged tool: $name"))
+        provenance_raw = get(args, "provenance", Dict("source" => "runtime_forge"))
+        provenance_raw isa AbstractDict || return Dict("error" => "FORGE REJECTED — provenance must be an object.")
+        provenance = Dict{String,Any}(string(k) => v for (k,v) in pairs(provenance_raw))
+        permissions_raw = get(args, "permission_requirements", ["host-code-execution"])
+        permissions_raw isa AbstractVector && all(x -> x isa AbstractString, permissions_raw) ||
+            return Dict("error" => "FORGE REJECTED — permission_requirements must be an array of strings.")
+        permission_requirements = String[String(x) for x in permissions_raw]
+        version = string(get(args, "version", "1.0.0"))
+        source_sha = bytes2hex(sha256(codeunits(code)))
         parameters  = get(args, "parameters", Dict{String,Any}(
             "type"=>"OBJECT","properties"=>Dict{String,Any}(),"required"=>String[]))
         # Gemini requires type=OBJECT whenever properties/required are present
@@ -933,7 +944,7 @@ function tool_forge_new_tool(args)
             jet_mod = isdefined(@__MODULE__, :JET) ? getfield(@__MODULE__, :JET) :
                       (Base.find_package("JET") !== nothing ? Base.require(Base.PkgId(Base.UUID("c3a54625-cd67-489e-a8e7-0a5a0ff4e31b"), "JET")) : nothing)
             if jet_mod !== nothing
-                fn = getfield(@__MODULE__, fn_sym)
+                fn = Base.invokelatest(() -> getfield(@__MODULE__, fn_sym))
                 rep = Base.invokelatest(jet_mod.report_call, fn, (Dict{String,Any},))
                 jet_report = string(rep)
                 if occursin(r"\d+ possible error"i, jet_report)
@@ -945,7 +956,7 @@ function tool_forge_new_tool(args)
         end
 
         # 3. Register in TOOL_MAP with invokelatest wrapper for Julia 1.12 world age compliance
-        TOOL_MAP[name] = (args) -> Base.invokelatest(getfield(@__MODULE__, _sym), args)
+        TOOL_MAP[name] = (args) -> Base.invokelatest(() -> getfield(@__MODULE__, _sym)(args))
 
         # 4. Update DYNAMIC_SCHEMA (upsert)
         filter!(e -> e["name"] != name, DYNAMIC_SCHEMA)
@@ -989,7 +1000,15 @@ function tool_forge_new_tool(args)
                 try JSON.parsefile(registry_path) catch; Any[] end : Any[]
             filter!(e -> get(e, "name", "") != name, registry)
             push!(registry, Dict{String,Any}(
-                "name"=>name, "description"=>description, "parameters"=>parameters))
+                "name"=>name,
+                "version"=>version,
+                "description"=>description,
+                "parameters"=>parameters,
+                "permission_requirements"=>permission_requirements,
+                "provenance"=>provenance,
+                "source_sha256"=>source_sha,
+                "test_receipt"=>Dict("status"=>"pending", "runtime"=>string(VERSION)),
+            ))
             write(registry_path, JSON.json(registry, 2))
 
             # 7. Run the tool live in the runtime with args from schema
@@ -1002,12 +1021,42 @@ function tool_forge_new_tool(args)
                     live_args[req] = typ == "INTEGER" ? 0 : typ == "BOOLEAN" ? false : "test"
                 end
             end
+            validation_started = time()
             live_result = try
-                Base.invokelatest(getfield(@__MODULE__, _sym), live_args)
+                Base.invokelatest(() -> getfield(@__MODULE__, _sym)(live_args))
             catch e
                 Dict("error" => string(e))
             end
             live_ok = live_result isa Dict && !haskey(live_result, "error")
+
+            receipt = Dict{String,Any}(
+                "status" => live_ok ? "passed" : "failed",
+                "runtime" => string(VERSION),
+                "arguments_fingerprint" => bytes2hex(sha256(codeunits(JSON.json(live_args)))),
+                "result_type" => string(typeof(live_result)),
+                "timestamp" => string(now()),
+            )
+            if isfile(registry_path)
+                try
+                    persisted = JSON.parsefile(registry_path)
+                    for entry in persisted
+                        get(entry, "name", "") == name && (entry["test_receipt"] = receipt)
+                    end
+                    write(registry_path, JSON.json(persisted, 2))
+                catch registry_err
+                    @warn "Failed to write dynamic tool validation receipt" tool=name exception=registry_err
+                end
+            end
+
+            if isdefined(Main, :JLEngine) && isdefined(Main.JLEngine, :telemetry_event) && isdefined(@__MODULE__, :log_event)
+                envelope = Main.JLEngine.telemetry_event("tool_created";
+                    tool_id=name, source_sha=source_sha, result="registered", status="ok")
+                log_event("tool_created", envelope)
+                validation_event = Main.JLEngine.telemetry_event("tool_validation_completed";
+                    tool_id=name, source_sha=source_sha, duration_ms=(time() - validation_started) * 1000,
+                    result=live_ok ? "passed" : "failed", status=live_ok ? "ok" : "error")
+                log_event("tool_validation_completed", validation_event)
+            end
 
             # Log real result to test file
             mkpath(test_dir)
@@ -1293,6 +1342,7 @@ Actions:
   reload_source         — re-eval a JLEngine source file into the live runtime
   heal_tool_map         — re-register any missing static built-in tools
   grab_from_julian      — call JulianMetaMorph CLI hunt-task to find real code patterns
+  scout_julian_quarry   — search the local allow-listed Julian quarry and return provenance
   curiosity_hunt        — Julian picks a rotating/random interest seed and runs hunt-task (autonomous vibe)
 """
 function tool_metamorph(args)
@@ -1453,9 +1503,30 @@ function tool_metamorph(args)
                     read(Cmd([py, "-m", "julian_metamorph.cli", "hunt-task", task]), String)
                 end
             end
-            return Dict("ok" => true, "julian_root" => julian_root, "output" => first(out, 3000))
+            parsed = JSON.parse(out)
+            if isdefined(Main, :JLEngine) && isdefined(Main.JLEngine, :normalize_julian_results)
+                records = Main.JLEngine.normalize_julian_results(parsed)
+                return merge(Dict("ok" => true, "julian_root" => julian_root), records)
+            end
+            return Dict("ok" => true, "julian_root" => julian_root, "output" => first(out, 3000), "activation_performed" => false)
         catch e
             return Dict("error" => "Julian hunt failed: $(string(e))", "julian_root" => julian_root)
+        end
+
+    # ── scout_julian_quarry (local provenance search, no network ingestion) ─
+    elseif action == "scout_julian_quarry"
+        task = string(get(args, "task", ""))
+        isempty(strip(task)) && return Dict("error" => "'task' required for scout_julian_quarry action")
+        julian_root = _resolve_julian_root(root)
+        isempty(julian_root) && return Dict("error" => "JulianMetaMorph not found; set JULIAN_ROOT or install the nested repository.")
+        isdefined(Main, :JLEngine) && isdefined(Main.JLEngine, :scout_julian_quarry) ||
+            return Dict("error" => "JLEngine Julian adapter is not loaded")
+        limit = try Int(get(args, "limit", 8)) catch; 8 end
+        try
+            result = Main.JLEngine.scout_julian_quarry(julian_root, task; limit=limit)
+            return merge(Dict("ok" => true, "julian_root" => julian_root), result)
+        catch e
+            return Dict("error" => "Julian quarry scout failed: $(string(e))", "julian_root" => julian_root)
         end
 
     # ── curiosity_hunt (autonomous interest) ───────────────────────────────

@@ -60,6 +60,10 @@ using JSON3
         @test length(slappy.engine.memory_system.agent_store["Slappy"]["recent_interactions"]) == 1
         @test spark.engine !== slappy.engine
         @test !isempty(spark.events) && !isempty(slappy.events)
+        @test all(event["schema"] == JL_TELEMETRY_SCHEMA for event in spark.events)
+        spark_request_id = String(spark_payload["request_id"])
+        spark_turn_id = String(spark_payload["turn_id"])
+        @test any(event -> event["event"] == "backend_request_completed" && event["request_id"] == spark_request_id && event["turn_id"] == spark_turn_id, spark.events)
 
         mismatch = @test_throws ArgumentError start_agent_api!(engine, AgentAPIConfig("public", "SparkByte"; token="required", host="0.0.0.0"))
     finally

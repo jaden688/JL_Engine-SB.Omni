@@ -19,6 +19,7 @@ mutable struct AgentAPIServer
     engine::JLEngineCore
     server::Any
     turn_lock::ReentrantLock
+    event_lock::ReentrantLock
     events::Vector{Dict{String, Any}}
     stopped::Bool
 end
@@ -80,15 +81,18 @@ function _api_json(status::Integer, body::AbstractDict; headers=Pair{String, Str
 end
 
 function _api_event!(api::AgentAPIServer, event::AbstractString; fields...)
-    push!(api.events, Dict{String, Any}(
-        "timestamp_unix" => time(),
-        "event" => String(event),
-        "request_id" => get(fields, :request_id, nothing),
-        "agent_id" => api.config.agent_id,
-        "agent_name" => api.config.agent_name,
-        "status" => get(fields, :status, nothing),
-    ))
-    length(api.events) > 500 && deleteat!(api.events, 1:(length(api.events) - 500))
+    event_record = telemetry_event(
+        event;
+        request_id=get(fields, :request_id, nothing),
+        agent_id=api.config.agent_id,
+        agent_name=api.config.agent_name,
+        turn_id=get(fields, :turn_id, ""),
+        status=get(fields, :status, "ok"),
+    )
+    lock(api.event_lock) do
+        push!(api.events, event_record)
+        length(api.events) > 500 && deleteat!(api.events, 1:(length(api.events) - 500))
+    end
     return
 end
 
@@ -128,18 +132,22 @@ function _agent_api_handler(api::AgentAPIServer, request::HTTP.Request)
         return _api_json(422, Dict("ok" => false, "request_id" => request_id, "error" => Dict("code" => "message_required", "message" => "A non-empty message string is required")))
     ncodeunits(message) <= 32768 || return _api_json(413, Dict("ok" => false, "request_id" => request_id, "error" => Dict("code" => "message_too_large", "message" => "Message exceeds 32768 UTF-8 bytes")))
 
-    _api_event!(api, "agent_turn_started"; request_id=request_id, status="started")
+    turn_id = string(uuid4())
+    _api_event!(api, "agent_turn_started"; request_id=request_id, turn_id=turn_id, status="started")
     try
         result = lock(api.turn_lock) do
             run_turn!(api.engine, String(message); agent_name=api.config.agent_name,
                 backend_id=api.config.backend_id,
-                backend_overrides=api.config.backend_overrides)
+                backend_overrides=api.config.backend_overrides,
+                request_id=request_id,
+                turn_id=turn_id)
         end
-        _api_event!(api, "agent_turn_completed"; request_id=request_id, status="ok")
+        _api_event!(api, "agent_turn_completed"; request_id=request_id, turn_id=turn_id, status="ok")
         telemetry = get(result, "telemetry", Dict{String, Any}())
         return _api_json(200, Dict(
             "ok" => true,
             "request_id" => request_id,
+            "turn_id" => turn_id,
             "agent_id" => api.config.agent_id,
             "agent" => api.config.agent_name,
             "reply" => get(result, "reply", ""),
@@ -147,7 +155,7 @@ function _agent_api_handler(api::AgentAPIServer, request::HTTP.Request)
             "drift_pressure" => get(get(telemetry, "drift", Dict{String, Any}()), "pressure", nothing),
         ))
     catch error
-        _api_event!(api, "agent_turn_failed"; request_id=request_id, status="error")
+        _api_event!(api, "agent_turn_failed"; request_id=request_id, turn_id=turn_id, status="error")
         return _api_json(500, Dict("ok" => false, "request_id" => request_id, "error" => Dict("code" => "agent_turn_failed", "message" => "Agent turn failed")))
     end
 end
@@ -171,7 +179,11 @@ function start_agent_api!(engine::JLEngineCore, config::AgentAPIConfig)
             (isolated.capsule_backends[config.agent_name] = deepcopy(engine.capsule_backends[config.agent_name]))
     end
     set_agent!(isolated, config.agent_name) || throw(ArgumentError("Unknown MPF agent: $(config.agent_name)"))
-    api = AgentAPIServer(config, isolated, nothing, ReentrantLock(), Dict{String, Any}[], false)
+    api = AgentAPIServer(config, isolated, nothing, ReentrantLock(), ReentrantLock(), Dict{String, Any}[], false)
+    set_telemetry_sink!(isolated, event -> lock(api.event_lock) do
+        push!(api.events, event)
+        length(api.events) > 500 && deleteat!(api.events, 1:(length(api.events) - 500))
+    end)
     api.server = HTTP.serve!(request -> _agent_api_handler(api, request), config.host, config.port; verbose=false, listenany=true)
     return api
 end
