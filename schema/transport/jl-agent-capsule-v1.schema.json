@@ -1,0 +1,55 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://sparkbyte.invalid/schema/jl-agent-capsule-v1.json",
+  "title": "JL Agent Application Capsule",
+  "description": "Proposed transport contract, not yet consumed by the runtime.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["capsule_version", "agent", "runtime", "tools", "state", "secrets"],
+  "properties": {
+    "capsule_version": { "const": "jl-agent-capsule/v1" },
+    "agent": { "type": "object", "required": ["id", "name", "mpf"], "properties": {
+      "id": { "type": "string", "pattern": "^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$" },
+      "name": { "type": "string", "minLength": 1 },
+      "mpf": { "type": "object", "description": "Full executable/configurable agent profile, not only a persona prompt.", "required": ["schema_version", "profile"], "properties": {
+        "schema_version": { "type": "string" }, "profile": { "type": "object" }, "extensions": { "type": "object" }
+      } }
+    } },
+    "runtime": { "type": "object", "required": ["host", "backend"], "properties": {
+      "host": { "type": "string" },
+      "runtime_artifact": { "$ref": "#/$defs/artifactRef" },
+      "backend": { "type": "object", "required": ["provider", "model"], "properties": {
+        "provider": { "type": "string" }, "model": { "type": "string" },
+        "endpoint": { "type": "string", "format": "uri" },
+        "timeout_seconds": { "type": "number", "exclusiveMinimum": 0 }
+      } }
+    } },
+    "tools": { "type": "array", "items": { "type": "object", "required": ["id", "version", "input_schema", "output_schema", "permissions", "provenance"], "properties": {
+      "id": { "type": "string" }, "version": { "type": "string" },
+      "input_schema": { "type": "object" }, "output_schema": { "type": "object" },
+      "permissions": { "type": "array", "items": { "type": "string" } },
+      "provenance": { "type": "object" }, "test_receipt": { "type": ["object", "null"] }
+    } } },
+    "state": { "type": "object", "required": ["behavior", "memory"], "properties": {
+      "behavior": { "type": "object", "description": "Agent-specific behavioral state snapshot." },
+      "memory": { "type": "object", "required": ["mode", "snapshot"], "properties": {
+        "mode": { "type": "string" }, "snapshot": { "$ref": "#/$defs/artifactRef" }
+      } }
+    } },
+    "surfaces": { "type": "array", "description": "Requested endpoints; import must not bind them automatically.", "items": {
+      "type": "object", "required": ["protocol", "enabled"], "properties": {
+        "protocol": { "type": "string", "enum": ["http", "mcp", "a2a", "websocket"] },
+        "enabled": { "type": "boolean" }, "auth": { "type": "string", "enum": ["operator-managed", "none"] },
+        "bind": { "type": "string" }
+      }
+    } },
+    "secrets": { "type": "array", "description": "Opaque secret-store references only; never secret values.", "items": {
+      "type": "object", "required": ["name", "secret_ref"], "properties": {
+        "name": { "type": "string" }, "secret_ref": { "type": "string", "pattern": "^(env|secretstore):.+" }
+      }
+    } }
+  },
+  "$defs": { "artifactRef": { "type": ["object", "null"], "required": ["uri", "sha256", "license"], "properties": {
+    "uri": { "type": "string" }, "sha256": { "type": "string", "pattern": "^[a-fA-F0-9]{64}$" }, "license": { "type": "string" }
+  } } }
+}
