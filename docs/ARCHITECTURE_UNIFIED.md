@@ -4,7 +4,7 @@
 
 The canonical host remains Julia: JLEngine core under src/JLEngine/, the BYTE loop and tool dispatch under BYTE/src/, the A2A surface in a2a_server.jl, and the Python MCP bridge in mcp_server/server.py. These are distinct surfaces over a shared engine. The current repository does not isolate one inference process per MPF agent.
 
-Client UI, A2A and MCP surfaces call the Julia JLEngine host. The host applies behavior, signals, state and MPF profile; stores memory in SQLite and can use AutoIngest; then BYTE runs the model/tool loop. Tool policy and host execution remain operator-owned. OpenRouter or a local backend is downstream of the loop. Capsule import/export and a JulianMetaMorph adapter are proposed interfaces, not completed links.
+Client UI, A2A and MCP surfaces call the Julia JLEngine host. The host applies behavior, signals, state and MPF profile; stores memory in SQLite and can use AutoIngest; then BYTE runs the model/tool loop. Tool policy and host execution remain operator-owned. OpenRouter or a local backend is downstream of the loop. Capsule import/export has a clean-process stub-backend test, and the JulianMetaMorph adapter runs its local quarry scout CLI without activating discovered code.
 
 ## Agent application and model host
 
