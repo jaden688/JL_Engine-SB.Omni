@@ -1,4 +1,5 @@
-"""Version of the proposed JL Agent Application Capsule transport contract."""
+using SHA
+"""Version of the JL Agent Application Capsule transport contract."""
 const AGENT_CAPSULE_VERSION = "jl-agent-capsule/v1"
 
 _capsule_dict(value) = value isa AbstractDict
@@ -199,4 +200,114 @@ function build_agent_capsule(
     errors = validate_agent_capsule(capsule)
     isempty(errors) || throw(ArgumentError("Invalid agent capsule: " * join(errors, "; ")))
     return capsule
+end
+
+"""
+    export_agent_capsule(engine, path; agent_id=lowercase(agent name), secrets=[])
+
+Write a complete JSON capsule and its private memory artifact beside it. Secret values
+are excluded; only caller-supplied opaque references are serialized.
+"""
+function export_agent_capsule(engine, path::AbstractString;
+        agent_id=lowercase(replace(engine.current_agent_name, r"[^A-Za-z0-9._-]" => "-")),
+        secrets=Any[], surfaces=Any[])
+    name = engine.current_agent_name
+    profile = deepcopy(engine.current_agent_data)
+    runtime_state = _capture_agent_runtime_state(engine)
+    memory = deepcopy(get(engine.memory_system.agent_store, name, Dict{String, Any}()))
+    memory_path = abspath(String(path) * ".memory.json")
+    mkpath(dirname(abspath(path)))
+    open(memory_path, "w") do io
+        JSON3.write(io, memory)
+    end
+    memory_ref = Dict{String, Any}(
+        "uri" => basename(memory_path),
+        "sha256" => bytes2hex(sha256(read(memory_path))),
+        "license" => "private-agent-memory",
+    )
+    backend = deepcopy(get(engine.capsule_backends, name, Dict{String, Any}(
+        "provider" => "openrouter", "model" => DEFAULT_OPENROUTER_MODEL,
+    )))
+    pop!(backend, "api_key", nothing)
+    capsule = build_agent_capsule(
+        String(agent_id), name, profile;
+        backend=backend,
+        behavior=runtime_state,
+        memory_mode=String(get(get(profile, "memory", Dict{String, Any}()), "mode", "HYBRID")),
+        memory_snapshot=memory_ref,
+        tools=mpf_tool_contracts(profile),
+        surfaces=surfaces,
+        secrets=secrets,
+    )
+    open(abspath(path), "w") do io
+        write(io, encode_agent_capsule(capsule))
+    end
+    return capsule
+end
+
+"""
+    restore_agent_capsule!(engine, path; secret_resolver, authorize_tool)
+
+Load a capsule into this host's in-memory agent registry. The host's explicit resolver
+may provide secret values; values are attached only to the runtime backend and never
+written back to the capsule. Tool declarations are retained as contracts and are not
+made executable by import.
+"""
+function restore_agent_capsule!(engine, path::AbstractString;
+        secret_resolver=(name, reference) -> nothing,
+        authorize_tool=(contract) -> false)
+    capsule = decode_agent_capsule(read(path, String))
+    agent = capsule["agent"]
+    name = String(agent["name"])
+    id = String(agent["id"])
+    mpf = agent["mpf"]
+    profile = deepcopy(mpf["profile"])
+    registry = get(profile, "agent_registry", Dict{String, Any}())
+    metadata = registry isa AbstractDict ? registry : Dict{String, Any}()
+    engine.capsule_agent_data[name] = profile
+    engine.mpf_profiles[name] = MPFProfile(
+        agent_file="capsule:" * id,
+        default_memory_mode=String(get(capsule["state"]["memory"], "mode", "HYBRID")),
+        default_backend_id=String(get(capsule["runtime"]["backend"], "provider", "noop")),
+        drive_type=get(metadata, "drive_type", nothing),
+        tags=[String(tag) for tag in get(metadata, "tags", Any[]) if tag isa AbstractString],
+    )
+
+    runtime_state = deepcopy(capsule["state"]["behavior"])
+    memory_ref = capsule["state"]["memory"]["snapshot"]
+    if memory_ref !== nothing
+        memory_uri = String(memory_ref["uri"])
+        basename(memory_uri) == memory_uri && memory_uri ∉ (".", "..") ||
+            throw(ArgumentError("Capsule memory artifact URI must be a sibling filename"))
+        memory_path = joinpath(dirname(abspath(path)), memory_uri)
+        isfile(memory_path) || throw(ArgumentError("Capsule memory artifact is missing: $(memory_ref["uri"])"))
+        actual_hash = bytes2hex(sha256(read(memory_path)))
+        lowercase(actual_hash) == lowercase(String(memory_ref["sha256"])) ||
+            throw(ArgumentError("Capsule memory artifact SHA-256 mismatch"))
+        memory_snapshot = _materialize_json(JSON3.read(read(memory_path, String)))
+        memory_snapshot isa AbstractDict || throw(ArgumentError("Capsule memory artifact must contain a JSON object"))
+        engine.memory_system.agent_store[name] = memory_snapshot
+    end
+
+    backend = deepcopy(capsule["runtime"]["backend"])
+    for secret in capsule["secrets"]
+        secret_name = String(secret["name"])
+        resolved = secret_resolver(secret_name, String(secret["secret_ref"]))
+        resolved === nothing || (backend["api_key"] = String(resolved))
+    end
+    engine.capsule_backends[name] = backend
+
+    # Contracts can be approved for a host adapter after import. The callback receives
+    # declarations only; this module does not eval or load capsule-supplied code.
+    authorized = [tool for tool in capsule["tools"] if authorize_tool(tool) === true]
+    set_agent!(engine, name) || throw(ArgumentError("Unable to activate imported agent $name"))
+    engine.agent_runtime_states[name] = runtime_state
+    _restore_agent_runtime_state!(engine, runtime_state)
+    return Dict{String, Any}(
+        "agent_id" => id,
+        "agent_name" => name,
+        "tool_contracts" => deepcopy(capsule["tools"]),
+        "host_authorized_tool_contracts" => authorized,
+        "surfaces" => deepcopy(capsule["surfaces"]),
+    )
 end

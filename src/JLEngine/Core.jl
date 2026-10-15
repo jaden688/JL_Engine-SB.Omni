@@ -4,6 +4,8 @@ mutable struct JLEngineCore
     master_config::Dict{String, Any}
     core_rules::Vector{String}
     mpf_profiles::Dict{String, MPFProfile}
+    capsule_agent_data::Dict{String, Dict{String, Any}}
+    capsule_backends::Dict{String, Dict{String, Any}}
     agent_state::Dict{String, Any}
     agent_runtime_states::Dict{String, Dict{String, Any}}
     behavior_engine::BehaviorStateMachine
@@ -39,6 +41,8 @@ function JLEngineCore(config::EngineConfig=EngineConfig())
         master_config,
         core_rules,
         mpf_profiles,
+        Dict{String, Dict{String, Any}}(),
+        Dict{String, Dict{String, Any}}(),
         agent_state,
         Dict{String, Dict{String, Any}}(),
         BehaviorStateMachine(resolve_path(config.root_dir, config.behavior_states_file)),
@@ -179,8 +183,12 @@ function set_agent!(engine::JLEngineCore, agent_name::AbstractString)
     engine.agent_state["emotion"] = nothing
     engine.agent_state["emotion_meta"] = nothing
 
-    agent_path = resolve_path(engine.config.root_dir, joinpath(engine.config.agents_dir, profile.agent_file))
-    engine.current_agent_data = isfile(agent_path) ? load_agent_file(agent_path) : Dict{String, Any}()
+    if haskey(engine.capsule_agent_data, selected_name)
+        engine.current_agent_data = deepcopy(engine.capsule_agent_data[selected_name])
+    else
+        agent_path = resolve_path(engine.config.root_dir, joinpath(engine.config.agents_dir, profile.agent_file))
+        engine.current_agent_data = isfile(agent_path) ? load_agent_file(agent_path) : Dict{String, Any}()
+    end
     set_agent_state!(engine.emotional_aperture, engine.agent_state)
     set_emotion_palette!(engine.emotional_aperture, get(engine.current_agent_data, "emotion_palette", Any[]))
     set_drive_type!(engine.emotional_aperture, "spur")
@@ -356,7 +364,16 @@ function run_turn!(engine::JLEngineCore, user_message::AbstractString; agent_nam
             1.0,
         ),
     )
-    backend = backend_id === nothing ? get_brain_backend() : get_backend(String(backend_id); overrides=backend_overrides)
+    capsule_backend = get(engine.capsule_backends, engine.current_agent_name, nothing)
+    backend = if backend_id !== nothing
+        get_backend(String(backend_id); overrides=backend_overrides)
+    elseif capsule_backend !== nothing
+        provider = String(get(capsule_backend, "provider", "noop"))
+        backend_name = provider == "openrouter" ? "openrouter" : "noop-stub"
+        get_backend(backend_name; overrides=capsule_backend)
+    else
+        get_brain_backend()
+    end
     reply, backend_meta = generate(backend, messages; options=options)
     context = record_turn!(engine, user_message, reply; snapshot=snapshot)
 

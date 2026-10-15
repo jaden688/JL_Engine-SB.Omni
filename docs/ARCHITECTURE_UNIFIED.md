@@ -8,7 +8,7 @@ Client UI, A2A and MCP surfaces call the Julia JLEngine host. The host applies b
 
 ## Agent application and model host
 
-MPF profile data selects identity, behavioral instructions, tool capabilities, memory policy, and backend configuration. The model host executes inference. These are separate portability units: a capsule can describe an agent application while requiring a remote or local inference host. Agent-specific state must be keyed by stable agent ID. Runtime artifacts and model weights are optional references and must carry hashes and license metadata. Julia provides a draft capsule builder and structural JSON round-trip; runtime activation and state restore remain unimplemented.
+MPF profile data selects identity, behavioral instructions, tool capabilities, memory policy, and backend configuration. The model host executes inference. These are separate portability units: a capsule can describe an agent application while requiring a remote or local inference host. The Julia runtime exports and imports a capsule plus a hashed memory artifact, resolves secrets through a host callback, restores behavior/memory state, and has a clean-process stub-backend test. Imported tools remain declarations and surfaces are not started. The state map is still keyed by display name, and installation-to-installation compatibility is not yet verified.
 
 ## Ingestion, tools, and evidence
 
@@ -22,4 +22,4 @@ The account scan found no verified reversible weight-sharding implementation. Th
 
 ## Verified baseline surfaces
 
-At the audited target SHA, BYTE defaults to localhost port 8081 with root/health and WebSocket handling; A2A defaults to localhost 8082 with health, agent cards, and JSON-RPC task/message routes; MCP defaults to stdio, with optional HTTP/SSE mode. Per-agent API wiring/authentication, trace replay, unified permissions, and capsule lifecycle are not verified.
+At the audited target SHA, BYTE defaults to localhost port 8081 with root/health and WebSocket handling; A2A defaults to localhost 8082 with health, agent cards, and JSON-RPC task/message routes; MCP defaults to stdio, with optional HTTP/SSE mode. Authenticated per-agent HTTP APIs and unified telemetry/replay are not yet implemented. Capsule file lifecycle is tested at the same-checkout process boundary, with the limitations documented above.
