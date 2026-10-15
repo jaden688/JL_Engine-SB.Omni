@@ -25,6 +25,10 @@ using JSON
     delete!(wrong_backend["runtime"]["backend"], "model")
     @test any(occursin("backend.model", issue) for issue in validate_agent_capsule(wrong_backend))
 
+    unsupported_source = deepcopy(profile)
+    unsupported_source["agent"]["mpf"]["source_schema_version"] = "mpf-v6"
+    @test any(occursin("source_schema_version", issue) for issue in validate_agent_capsule(unsupported_source))
+
     built = build_agent_capsule(
         "sparkbyte", "SparkByte", Dict("identity" => Dict("name" => "SparkByte"), "core_tools" => Dict("read_file" => Dict("enabled" => true)));
         backend=Dict("provider" => "openrouter", "model" => "operator-selected-model"),

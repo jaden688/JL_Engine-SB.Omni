@@ -1,7 +1,8 @@
 {
   "capsule_version": "jl-agent-capsule/v1",
   "agent": { "id": "sparkbyte", "name": "SparkByte", "mpf": {
-    "schema_version": "repository-profile/unversioned",
+    "schema_version": "jl-mpf-runtime/v1",
+    "source_schema_version": "repository-profile/unversioned",
     "profile": {
       "identity": { "name": "SparkByte" },
       "llm_profiles": { "generic_llm": { "model": "operator-selected-model" } },

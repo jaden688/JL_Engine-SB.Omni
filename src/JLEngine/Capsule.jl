@@ -36,7 +36,12 @@ function validate_agent_capsule(capsule)
     if !_capsule_dict(mpf)
         push!(errors, "agent.mpf must be an object")
     else
-        _capsule_get(mpf, "schema_version") isa AbstractString || push!(errors, "agent.mpf.schema_version is required")
+        _capsule_get(mpf, "schema_version") == MPF_RUNTIME_PROFILE_VERSION ||
+            push!(errors, "agent.mpf.schema_version must be $(MPF_RUNTIME_PROFILE_VERSION)")
+        source_version = _capsule_get(mpf, "source_schema_version", MPF_LEGACY_PROFILE_VERSION)
+        source_version isa AbstractString || push!(errors, "agent.mpf.source_schema_version must be a string")
+        source_version in (MPF_LEGACY_PROFILE_VERSION, MPF_RUNTIME_PROFILE_VERSION) ||
+            push!(errors, "agent.mpf.source_schema_version is unsupported")
         _capsule_dict(_capsule_get(mpf, "profile")) || push!(errors, "agent.mpf.profile must be an object")
         extensions = _capsule_get(mpf, "extensions", Dict{String, Any}())
         _capsule_dict(extensions) || push!(errors, "agent.mpf.extensions must be an object")
@@ -66,7 +71,7 @@ function validate_agent_capsule(capsule)
                 push!(errors, "tools[$index] must be an object")
                 continue
             end
-            for field in ("id", "version")
+            for field in ("id", "version", "contract_status")
                 _capsule_get(tool, field) isa AbstractString || push!(errors, "tools[$index].$field is required")
             end
             for field in ("input_schema", "output_schema", "provenance")
@@ -164,29 +169,26 @@ function build_agent_capsule(
     behavior::AbstractDict,
     memory_mode::AbstractString,
     memory_snapshot=nothing,
-    tools=Any[],
+    tools=nothing,
     surfaces=Any[],
     secrets=Any[],
     host::AbstractString="JLEngine Julia",
-    mpf_schema_version::AbstractString="repository-profile/unversioned",
 )
+    mpf_envelope = migrate_mpf_profile(mpf_profile)
+    normalized_tools = tools === nothing ? mpf_tool_contracts(mpf_envelope["profile"]) : _materialize_json(tools)
     capsule = Dict{String, Any}(
         "capsule_version" => AGENT_CAPSULE_VERSION,
         "agent" => Dict{String, Any}(
             "id" => String(agent_id),
             "name" => String(agent_name),
-            "mpf" => Dict{String, Any}(
-                "schema_version" => String(mpf_schema_version),
-                "profile" => _materialize_json(mpf_profile),
-                "extensions" => Dict{String, Any}(),
-            ),
+            "mpf" => mpf_envelope,
         ),
         "runtime" => Dict{String, Any}(
             "host" => String(host),
             "runtime_artifact" => nothing,
             "backend" => _materialize_json(backend),
         ),
-        "tools" => _materialize_json(tools),
+        "tools" => normalized_tools,
         "state" => Dict{String, Any}(
             "behavior" => _materialize_json(behavior),
             "memory" => Dict{String, Any}("mode" => String(memory_mode), "snapshot" => memory_snapshot),

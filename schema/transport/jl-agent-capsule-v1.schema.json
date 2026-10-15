@@ -12,7 +12,8 @@
       "id": { "type": "string", "pattern": "^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$" },
       "name": { "type": "string", "minLength": 1 },
       "mpf": { "type": "object", "description": "Full executable/configurable agent profile, not only a persona prompt.", "required": ["schema_version", "profile"], "properties": {
-        "schema_version": { "type": "string" }, "profile": { "type": "object" }, "extensions": { "type": "object" }
+        "schema_version": { "const": "jl-mpf-runtime/v1" }, "source_schema_version": { "type": "string" },
+        "profile": { "type": "object" }, "extensions": { "type": "object" }
       } }
     } },
     "runtime": { "type": "object", "required": ["host", "backend"], "properties": {
@@ -24,8 +25,9 @@
         "timeout_seconds": { "type": "number", "exclusiveMinimum": 0 }
       } }
     } },
-    "tools": { "type": "array", "items": { "type": "object", "required": ["id", "version", "input_schema", "output_schema", "permissions", "provenance"], "properties": {
+    "tools": { "type": "array", "items": { "type": "object", "required": ["id", "version", "input_schema", "output_schema", "permissions", "provenance", "contract_status"], "properties": {
       "id": { "type": "string" }, "version": { "type": "string" },
+      "contract_status": { "type": "string", "enum": ["declared-unverified", "declaration-only-missing-io-schema"] },
       "input_schema": { "type": "object" }, "output_schema": { "type": "object" },
       "permissions": { "type": "array", "items": { "type": "string" } },
       "provenance": { "type": "object" }, "test_receipt": { "type": ["object", "null"] }

@@ -5,6 +5,7 @@ mutable struct JLEngineCore
     core_rules::Vector{String}
     mpf_profiles::Dict{String, MPFProfile}
     agent_state::Dict{String, Any}
+    agent_runtime_states::Dict{String, Dict{String, Any}}
     behavior_engine::BehaviorStateMachine
     emotional_aperture::EmotionalAperture
     signal_scorer::SignalScorer
@@ -39,6 +40,7 @@ function JLEngineCore(config::EngineConfig=EngineConfig())
         core_rules,
         mpf_profiles,
         agent_state,
+        Dict{String, Dict{String, Any}}(),
         BehaviorStateMachine(resolve_path(config.root_dir, config.behavior_states_file)),
         EmotionalAperture(agent_state=agent_state),
         SignalScorer(resolve_path(config.root_dir, config.signal_lexicon_file)),
@@ -59,6 +61,99 @@ function JLEngineCore(config::EngineConfig=EngineConfig())
     return engine
 end
 
+function _capture_agent_runtime_state(engine::JLEngineCore)
+    behavior = engine.behavior_engine
+    aperture = engine.emotional_aperture
+    rhythm = engine.rhythm_engine
+    return Dict{String, Any}(
+        "behavior" => Dict{String, Any}(
+            "row" => behavior.current_row,
+            "column" => behavior.current_col,
+            "gating_advice" => deepcopy(behavior.gating_advice),
+            "blend_weight" => behavior.blend_weight,
+        ),
+        "aperture" => Dict{String, Any}(
+            "current_emotion" => aperture.current_emotion,
+            "current_emotion_meta" => deepcopy(aperture.current_emotion_meta),
+            "focus_level" => aperture.focus_level,
+            "overload_level" => aperture.overload_level,
+            "drift_bias" => aperture.drift_bias,
+            "recent_sentiment" => aperture.recent_sentiment,
+            "last_state" => deepcopy(aperture.last_state),
+        ),
+        "rhythm" => Dict{String, Any}(
+            "default_mode" => rhythm.default_mode,
+            "momentum" => rhythm.momentum,
+            "attractor" => rhythm.attractor,
+            "last_state" => deepcopy(rhythm.last_state),
+        ),
+        "state_manager" => export_snapshot(engine.state_manager),
+        "dynamic_trait_weight" => engine.agent_manager.dynamic_trait_weight,
+        "emotion" => deepcopy(engine.agent_state),
+        "current_gait" => engine.current_gait,
+        "current_rhythm_mode" => engine.current_rhythm_mode,
+        "stability_score" => engine.stability_score,
+    )
+end
+
+function _reset_agent_runtime_state!(engine::JLEngineCore)
+    engine.behavior_engine = BehaviorStateMachine(resolve_path(engine.config.root_dir, engine.config.behavior_states_file))
+
+    engine.agent_state["emotion"] = nothing
+    engine.agent_state["emotion_meta"] = nothing
+    reset!(engine.emotional_aperture)
+    set_agent_state!(engine.emotional_aperture, engine.agent_state)
+    engine.rhythm_engine = RhythmEngine()
+    reset!(engine.state_manager)
+    engine.agent_manager.dynamic_trait_weight = 0.5
+    engine.current_gait = "walk"
+    engine.current_rhythm_mode = "flop"
+    engine.stability_score = 0.5
+    return engine
+end
+
+function _restore_agent_runtime_state!(engine::JLEngineCore, saved::AbstractDict)
+    behavior = get(saved, "behavior", Dict{String, Any}())
+    set_state_by_coords!(engine.behavior_engine, _int_or(get(behavior, "row", 2), 2), _int_or(get(behavior, "column", 1), 1))
+    engine.behavior_engine.gating_advice = deepcopy(get(behavior, "gating_advice", Dict{String, Any}("level" => "allow", "weight" => 0.0)))
+    engine.behavior_engine.blend_weight = _float_or(get(behavior, "blend_weight", 0.0), 0.0)
+    _compute_blend!(engine.behavior_engine)
+
+    aperture_state = get(saved, "aperture", Dict{String, Any}())
+    engine.emotional_aperture.current_emotion = get(aperture_state, "current_emotion", nothing)
+    engine.emotional_aperture.current_emotion_meta = deepcopy(get(aperture_state, "current_emotion_meta", nothing))
+    engine.emotional_aperture.focus_level = _float_or(get(aperture_state, "focus_level", 0.0), 0.0)
+    engine.emotional_aperture.overload_level = _float_or(get(aperture_state, "overload_level", 0.0), 0.0)
+    engine.emotional_aperture.drift_bias = _float_or(get(aperture_state, "drift_bias", 0.0), 0.0)
+    engine.emotional_aperture.recent_sentiment = _float_or(get(aperture_state, "recent_sentiment", 0.0), 0.0)
+    engine.emotional_aperture.last_state = deepcopy(get(aperture_state, "last_state", engine.emotional_aperture.last_state))
+
+    rhythm = get(saved, "rhythm", Dict{String, Any}())
+    engine.rhythm_engine.default_mode = String(get(rhythm, "default_mode", "flip"))
+    engine.rhythm_engine.momentum = _float_or(get(rhythm, "momentum", 0.0), 0.0)
+    engine.rhythm_engine.attractor = String(get(rhythm, "attractor", "flip"))
+    engine.rhythm_engine.last_state = deepcopy(get(rhythm, "last_state", nothing))
+
+    modulation = get(saved, "state_manager", Dict{String, Any}())
+    engine.state_manager.state = ModulationState(
+        emotional_drift=_float_or(get(modulation, "emotional_drift", 0.0), 0.0),
+        rhythm_momentum=_float_or(get(modulation, "rhythm_momentum", 0.0), 0.0),
+        gait_bias=_float_or(get(modulation, "gait_bias", 0.0), 0.0),
+        behavior_blend=_float_or(get(modulation, "behavior_blend", 0.0), 0.0),
+        last_sentiment=_float_or(get(modulation, "last_sentiment", 0.0), 0.0),
+        attractor=_float_or(get(modulation, "attractor", 0.5), 0.5),
+        turn_count=_int_or(get(modulation, "turn_count", 0), 0),
+    )
+    engine.agent_manager.dynamic_trait_weight = clamp(_float_or(get(saved, "dynamic_trait_weight", 0.5), 0.5), 0.0, 1.0)
+    emotions = get(saved, "emotion", Dict{String, Any}())
+    engine.agent_state["emotion"] = get(emotions, "emotion", nothing)
+    engine.agent_state["emotion_meta"] = deepcopy(get(emotions, "emotion_meta", nothing))
+    engine.current_gait = String(get(saved, "current_gait", "walk"))
+    engine.current_rhythm_mode = String(get(saved, "current_rhythm_mode", "flop"))
+    engine.stability_score = clamp(_float_or(get(saved, "stability_score", 0.5), 0.5), 0.0, 1.0)
+    return engine
+end
+
 """
     set_cognitive_callback!(engine, fn)
 
@@ -75,6 +170,10 @@ function set_agent!(engine::JLEngineCore, agent_name::AbstractString)
     profile = get(engine.mpf_profiles, selected_name, nothing)
     profile === nothing && return false
 
+    if engine.current_agent_file !== nothing
+        engine.agent_runtime_states[engine.current_agent_name] = _capture_agent_runtime_state(engine)
+    end
+
     engine.current_agent_name = selected_name
     engine.current_agent_file = profile.agent_file
     engine.agent_state["emotion"] = nothing
@@ -84,12 +183,16 @@ function set_agent!(engine::JLEngineCore, agent_name::AbstractString)
     engine.current_agent_data = isfile(agent_path) ? load_agent_file(agent_path) : Dict{String, Any}()
     set_agent_state!(engine.emotional_aperture, engine.agent_state)
     set_emotion_palette!(engine.emotional_aperture, get(engine.current_agent_data, "emotion_palette", Any[]))
+    set_drive_type!(engine.emotional_aperture, "spur")
     profile.drive_type !== nothing && set_drive_type!(engine.emotional_aperture, profile.drive_type)
     set_active_agent!(engine.agent_manager, selected_name, engine.current_agent_data, engine.mpf_profiles)
 
-    engine.current_gait = "walk"
-    engine.current_rhythm_mode = "flop"
-    engine.stability_score = 0.5
+    saved_state = get(engine.agent_runtime_states, selected_name, nothing)
+    if saved_state === nothing
+        _reset_agent_runtime_state!(engine)
+    else
+        _restore_agent_runtime_state!(engine, saved_state)
+    end
     return true
 end
 

@@ -20,4 +20,4 @@ The audited source defaults BYTE to 127.0.0.1:8081 and A2A to 127.0.0.1:8082. Do
 
 ## Credentials and verification
 
-Keep provider keys in operator-controlled environment/secret storage; never commit them or include them in agent capsules, traces, screenshots, or test output. No live OpenRouter request was made during this harvest. The 2026-10-15 baseline recorded 67/67 package assertions; the integration branch records 91/91 after adding split-weight reference and MPF capsule transport tests. See audit/baseline.md and audit/remaining_gaps.md for exact scope and unrun gates.
+Keep provider keys in operator-controlled environment/secret storage; never commit them or include them in agent capsules, traces, screenshots, or test output. No live OpenRouter request was made during this harvest. The 2026-10-15 baseline recorded 67/67 package assertions; the integration branch records 176/176 after adding split-weight, capsule, MPF compatibility, and state-isolation tests. See audit/baseline.md and audit/remaining_gaps.md for exact scope and unrun gates.
