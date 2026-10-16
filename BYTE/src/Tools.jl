@@ -28,8 +28,101 @@ const _state = Dict{Symbol, Any}(
 
 # Mutable live registry for dynamically forged tools
 const DYNAMIC_SCHEMA       = Dict{String,Any}[]
+const _AGENT_TOOL_ALLOWLIST = Dict{String,Set{String}}()
+const _HOST_TOOL_ALLOWLIST = Ref{Union{Nothing,Set{String}}}(nothing)
+const _HOST_APPROVED_PRIVILEGED_TOOLS = Set{String}()
+const _PRIVILEGED_TOOL_NAMES = Set(["execute_code", "send_sms", "discord_webhook", "github_pages_deploy", "forge_new_tool"])
+const _DEFAULT_AGENT_NAME = Ref("SparkByte")
 const _project_root        = Ref{String}("")
 const _session_event_count = Ref{Int}(0)
+
+function set_agent_tool_policy!(agent::AbstractString, allowed; host_allowlist=nothing, approved_privileged=String[])
+    values = Set(String(x) for x in allowed if x isa AbstractString)
+    _AGENT_TOOL_ALLOWLIST[String(agent)] = values
+    host_allowlist === nothing || (_HOST_TOOL_ALLOWLIST[] = Set(String(x) for x in host_allowlist))
+    empty!(_HOST_APPROVED_PRIVILEGED_TOOLS)
+    union!(_HOST_APPROVED_PRIVILEGED_TOOLS, String(x) for x in approved_privileged if x isa AbstractString)
+    return values
+end
+
+function configure_agent_tool_policies!(engine)
+    empty!(_AGENT_TOOL_ALLOWLIST)
+    _DEFAULT_AGENT_NAME[] = String(engine.config.default_agent_name)
+    raw_host = strip(get(ENV, "SPARKBYTE_TOOL_ALLOWLIST", ""))
+    _HOST_TOOL_ALLOWLIST[] = isempty(raw_host) ? Set(String.(collect(keys(TOOL_MAP)))) : Set(strip.(split(raw_host, ',')))
+    empty!(_HOST_APPROVED_PRIVILEGED_TOOLS)
+    approved = strip(get(ENV, "SPARKBYTE_APPROVED_PRIVILEGED_TOOLS", ""))
+    isempty(approved) || union!(_HOST_APPROVED_PRIVILEGED_TOOLS, strip.(split(approved, ',')))
+
+    for (agent_name, registry) in pairs(engine.mpf_profiles)
+        path = Main.JLEngine.resolve_path(engine.config.root_dir, joinpath(engine.config.agents_dir, registry.agent_file))
+        profile = if haskey(engine.capsule_agent_data, String(agent_name))
+            engine.capsule_agent_data[String(agent_name)]
+        else
+            isfile(path) ? Main.JLEngine.load_agent_file(path) : Dict{String,Any}()
+        end
+        extensions = get(profile, "extensions", Dict{String,Any}())
+        jl_engine = extensions isa AbstractDict ? get(extensions, "jl_engine", Dict{String,Any}()) : Dict{String,Any}()
+        permissions = jl_engine isa AbstractDict ? get(jl_engine, "permissions", Dict{String,Any}()) : Dict{String,Any}()
+        tools = permissions isa AbstractDict ? get(permissions, "tools", Dict{String,Any}()) : Dict{String,Any}()
+        allowed = tools isa AbstractDict ? get(tools, "allow", nothing) : nothing
+        denied = tools isa AbstractDict ? get(tools, "deny", Any[]) : Any[]
+        if allowed isa AbstractVector
+            policy = Set(String(x) for x in allowed if x isa AbstractString)
+        elseif String(agent_name) == _DEFAULT_AGENT_NAME[]
+            # Preserve the legacy default agent's non-privileged tool access.
+            policy = setdiff(Set(String.(collect(keys(TOOL_MAP)))), _PRIVILEGED_TOOL_NAMES)
+        else
+            # Additional MPF agents must declare their own allow-list.
+            policy = Set{String}()
+        end
+        for name in denied
+            name isa AbstractString && delete!(policy, String(name))
+        end
+        _AGENT_TOOL_ALLOWLIST[String(agent_name)] = policy
+    end
+    return deepcopy(_AGENT_TOOL_ALLOWLIST)
+end
+
+function _current_forge_owner()
+    return String(get(task_local_storage(), :jl_tool_dispatch_agent, _DEFAULT_AGENT_NAME[]))
+end
+
+function _tool_authorization_error(agent::AbstractString, name::AbstractString)
+    host_allow = _HOST_TOOL_ALLOWLIST[]
+    host_allow !== nothing && !(String(name) in host_allow) &&
+        return "Host policy denies tool $(name)"
+    allowed = get(_AGENT_TOOL_ALLOWLIST, String(agent), nothing)
+    allowed === nothing && return "No MPF tool policy is registered for agent $(agent)"
+    String(name) in allowed || return "MPF policy denies tool $(name) for agent $(agent)"
+    String(name) in _PRIVILEGED_TOOL_NAMES && !(String(name) in _HOST_APPROVED_PRIVILEGED_TOOLS) &&
+        return "Host approval is required for privileged tool $(name)"
+    dynamic = findfirst(item -> get(item, "name", "") == String(name), DYNAMIC_SCHEMA)
+    if dynamic !== nothing
+        owners = get(DYNAMIC_SCHEMA[dynamic], "allowed_agents", Any[])
+        String(agent) in owners || return "Dynamic tool $(name) is not granted to agent $(agent)"
+        "dynamic_tool_execution" in _HOST_APPROVED_PRIVILEGED_TOOLS ||
+            return "Host approval is required for dynamic tool execution"
+    end
+    return nothing
+end
+
+function grant_dynamic_tool_access!(name::AbstractString, agent::AbstractString; approved_by::AbstractString)
+    isempty(strip(approved_by)) && throw(ArgumentError("A host approval identity is required to grant a forged tool"))
+    registry_path = _runtime_state_path("dynamic_tools_registry.json")
+    isfile(registry_path) || throw(ArgumentError("Dynamic tool registry does not exist"))
+    registry = JSON.parsefile(registry_path)
+    entry = findfirst(item -> get(item, "name", "") == String(name), registry)
+    entry === nothing && throw(ArgumentError("Unknown dynamic tool: $name"))
+    grants = String[String(x) for x in get(registry[entry], "allowed_agents", Any[]) if x isa AbstractString]
+    String(agent) in grants || push!(grants, String(agent))
+    registry[entry]["allowed_agents"] = grants
+    registry[entry]["last_grant_approval"] = String(approved_by)
+    write(registry_path, JSON.json(registry, 2))
+    schema_index = findfirst(item -> get(item, "name", "") == String(name), DYNAMIC_SCHEMA)
+    schema_index === nothing || (DYNAMIC_SCHEMA[schema_index]["allowed_agents"] = grants)
+    return grants
+end
 
 # ── Forge event hooks — registered by BYTE on init for live dashboard broadcast ──
 # Each entry is fn(name::String, code::String, description::String) -> nothing
@@ -288,6 +381,8 @@ function _load_dynamic_tools!(root::String)
                         "description" => string(get(entry, "description", "Dynamic tool: $name")),
                         "parameters"  => get(entry, "parameters", Dict{String,Any}(
                             "type"=>"OBJECT","properties"=>Dict{String,Any}(),"required"=>String[])),
+                        "owner_agent" => string(get(entry, "owner_agent", "host")),
+                        "allowed_agents" => String[String(x) for x in get(entry, "allowed_agents", Any[get(entry, "owner_agent", "host")]) if x isa AbstractString],
                     ))
                 end
             end
@@ -832,6 +927,7 @@ function tool_forge_new_tool(args)
         occursin(r"^[a-z][a-z0-9_]{0,63}$", name) ||
             return Dict("error" => "FORGE REJECTED — tool name must match [a-z][a-z0-9_]{0,63}.")
         description = string(get(args, "description", "Dynamically forged tool: $name"))
+        owner_agent = _current_forge_owner()
         provenance_raw = get(args, "provenance", Dict("source" => "runtime_forge"))
         provenance_raw isa AbstractDict || return Dict("error" => "FORGE REJECTED — provenance must be an object.")
         provenance = Dict{String,Any}(string(k) => v for (k,v) in pairs(provenance_raw))
@@ -964,6 +1060,8 @@ function tool_forge_new_tool(args)
             "name"        => name,
             "description" => description,
             "parameters"  => parameters,
+            "owner_agent" => owner_agent,
+            "allowed_agents" => [owner_agent],
         ))
 
         if !isempty(root)
@@ -1004,6 +1102,8 @@ function tool_forge_new_tool(args)
                 "version"=>version,
                 "description"=>description,
                 "parameters"=>parameters,
+                "owner_agent"=>owner_agent,
+                "allowed_agents"=>[owner_agent],
                 "permission_requirements"=>permission_requirements,
                 "provenance"=>provenance,
                 "source_sha256"=>source_sha,
@@ -1895,7 +1995,21 @@ const TOOL_MAP = Dict{String, Function}(
 function dispatch(name::String, args; agent::String="SparkByte")
     fn = get(TOOL_MAP, name, nothing)
     fn === nothing && return Dict("error" => "Unknown tool: $name. Available: $(join(sort(collect(keys(TOOL_MAP))), ", "))")
+    denial = _tool_authorization_error(agent, name)
+    if denial !== nothing
+        if isdefined(Main, :JLEngine) && isdefined(Main.JLEngine, :telemetry_event) && isdefined(@__MODULE__, :log_event)
+            log_event("tool_authorization_denied", Main.JLEngine.telemetry_event(
+                "tool_authorization_denied"; agent_name=agent, tool_id=name,
+                result="denied", status="denied", exception=denial,
+            ))
+        end
+        return Dict("ok" => false, "error" => denial, "code" => "tool_permission_denied")
+    end
     t0 = datetime2unix(now())
+    tls = task_local_storage()
+    had_agent = haskey(tls, :jl_tool_dispatch_agent)
+    previous_agent = get(tls, :jl_tool_dispatch_agent, nothing)
+    task_local_storage(:jl_tool_dispatch_agent, String(agent))
     result = try
         fn(args)
     catch e
@@ -1914,6 +2028,12 @@ function dispatch(name::String, args; agent::String="SparkByte")
             )
         else
             Dict("error" => "Tool '$name' threw: $(first(string(e), 300))")
+        end
+    finally
+        if had_agent
+            task_local_storage(:jl_tool_dispatch_agent, previous_agent)
+        else
+            delete!(task_local_storage(), :jl_tool_dispatch_agent)
         end
     end
     elapsed = round(Int, (datetime2unix(now()) - t0) * 1000)

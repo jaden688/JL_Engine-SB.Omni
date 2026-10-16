@@ -422,6 +422,7 @@ function app_main(; host::String=get(ENV, "SPARKBYTE_HOST", DEFAULT_HOST),
     BYTE.init(db, browser_stack.browser_context, root)
     _seed_self_context!(db, root)
     engine = _build_engine(root)
+    BYTE.configure_agent_tool_policies!(engine)
     # 🔌 Wire engine cognitive hooks → live terminal broadcast
     BYTE.install_cognitive_callback!(engine)
     _start_julian_autonomous_loop!(root)
