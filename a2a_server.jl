@@ -645,7 +645,7 @@ function _extract_tool_and_args(message_text::String)
     return "chat", Dict{String,Any}("text" => message_text)
 end
 
-function _run_task(task_id::String, message_text::String, db, engine_ref)
+function _run_task(task_id::String, message_text::String, db, engine_ref; agent_name::AbstractString="SparkByte")
     t0 = time_ns()
     tool, args = _extract_tool_and_args(message_text)
 
@@ -653,14 +653,15 @@ function _run_task(task_id::String, message_text::String, db, engine_ref)
         if tool == "chat"
             # Route through engine as a conversation turn
             if engine_ref !== nothing
-                resp = Main.JLEngine.run_turn!(engine_ref[], args["text"])
+                resp = Main.JLEngine.invoke_agent!(engine_ref[], agent_name, args["text"];
+                    request_id=task_id, turn_id=task_id)
                 Dict("text" => resp["reply"], "source" => "engine", "telemetry" => get(resp, "telemetry", nothing))
             else
                 Dict("error" => "Engine not available in A2A context")
             end
         else
             # Direct BYTE tool dispatch
-            BYTE.dispatch(tool, args)
+            BYTE.dispatch(tool, args; agent=String(agent_name))
         end
     catch e
         Dict("error" => string(e))
@@ -955,7 +956,8 @@ function _a2a_handle_message_rpc(req::HTTP.Request, db::SQLite.DB, rpc_id, meth:
     push_cfg !== nothing && (task_args["taskPushNotificationConfig"] = Dict{String,Any}(push_cfg))
     _a2a_log_task!(db, task_id, api_key, text, tool, task_args)
 
-    result, elapsed = _run_task(task_id, text, db, engine_ref)
+    task_agent = engine_ref === nothing ? "SparkByte" : engine_ref[].current_agent_name
+    result, elapsed = _run_task(task_id, text, db, engine_ref; agent_name=task_agent)
     status_state = haskey(result, "error") ? "TASK_STATE_FAILED" : "TASK_STATE_COMPLETED"
     agent_text = _a2a_result_text(result)
     agent_message = _a2a_message_record("agent", agent_text, task_id, context_id)

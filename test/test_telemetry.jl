@@ -29,12 +29,39 @@ using JSON3
     @test event["operator_approval"]["approved"]
 end
 
+@testset "Append-only telemetry survives a clean store reopen" begin
+    mktempdir() do root
+        path = joinpath(root, "execution_events.jsonl")
+        first_store = open_telemetry_store(path)
+        first_event = telemetry_event(
+            "tool_execution_completed";
+            request_id="task-request-7", agent_id="agent-a", turn_id="task-7",
+            tool_id="fixture", arguments=Dict("secret" => "never persisted"), result="ok", status="ok",
+        )
+        append_telemetry_event!(first_store, first_event)
+        append_telemetry_event!(first_store, telemetry_event(
+            "agent_turn_completed";
+            request_id="task-request-7", agent_id="agent-b", turn_id="task-7", status="ok",
+        ))
+
+        reopened = read_telemetry_events(path; request_id="task-request-7", limit=10)
+        @test length(reopened) == 2
+        @test all(event["schema"] == JL_TELEMETRY_SCHEMA for event in reopened)
+        @test all(event["turn_id"] == "task-7" for event in reopened)
+        @test reopened[1]["arguments_fingerprint"] == first_event["arguments_fingerprint"]
+        @test !occursin("never persisted", read(path, String))
+        @test length(read_telemetry_events(path; agent_id="agent-a")) == 1
+    end
+end
+
 if !isdefined(Main, :log_tool_call)
     include(joinpath(@__DIR__, "..", "BYTE", "src", "Telemetry.jl"))
 end
 
 @testset "BYTE tool traces share the envelope and omit raw arguments/results" begin
     mktempdir() do root
+        previous_store = JLEngine._SHARED_TELEMETRY_STORE[]
+        open_telemetry_store(joinpath(root, "execution_events.jsonl"); install_shared=true)
         Main.init_telemetry(root)
         try
             Main.log_tool_call("echo", Dict("token" => "VERY_PRIVATE_TOKEN", "message" => "PRIVATE_ARGUMENT"), 2; agent="SparkByte")
@@ -49,8 +76,13 @@ end
             @test !occursin("VERY_PRIVATE_TOKEN", read(joinpath(root, "full_telemetry.jsonl"), String))
             @test !occursin("PRIVATE_ARGUMENT", read(joinpath(root, "full_telemetry.jsonl"), String))
             @test !occursin("PRIVATE_RESULT", read(joinpath(root, "full_telemetry.jsonl"), String))
+            shared_rows = read_telemetry_events(joinpath(root, "execution_events.jsonl"))
+            shared_tools = filter(row -> startswith(row["event"], "tool_execution_"), shared_rows)
+            @test length(shared_tools) == 2
+            @test all(row["schema"] == JL_TELEMETRY_SCHEMA for row in shared_tools)
         finally
             Main._telem_path[] = ""
+            set_shared_telemetry_store!(previous_store)
         end
     end
 end

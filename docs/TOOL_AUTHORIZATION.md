@@ -21,4 +21,4 @@ Host configuration limits the MPF policy. `SPARKBYTE_TOOL_ALLOWLIST` optionally 
 
 Forged tools persist `owner_agent` and `allowed_agents`. They are usable only by granted agents and require the host's `dynamic_tool_execution` approval. `grant_dynamic_tool_access!` requires a non-empty operator approval identity and persists the grant. Tool denial emits a redacted `tool_authorization_denied` event.
 
-This enforcement covers calls entering BYTE's `dispatch`. The existing MCP server includes direct read/write database operations and the A2A surface has separate task handling; those transports have not yet been unified under this authorization service. Do not treat this layer as proof of complete cross-transport enforcement.
+This enforcement covers calls entering BYTE's `dispatch`, including BYTE's loop and A2A direct tool requests. HTTP currently exposes turns but no tool route; MCP includes direct database tools; the CLI performs one model turn without a tool loop. These paths have not yet been unified under one authorization service. Do not treat this layer as proof of complete cross-transport enforcement.

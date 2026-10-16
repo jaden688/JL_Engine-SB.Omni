@@ -433,6 +433,28 @@ function run_turn!(engine::JLEngineCore, user_message::AbstractString; agent_nam
     )
 end
 
+const _INVOCATION_LOCKS = WeakKeyDict{JLEngineCore,ReentrantLock}()
+const _INVOCATION_LOCKS_GUARD = ReentrantLock()
+
+function _invocation_lock(engine::JLEngineCore)
+    return lock(_INVOCATION_LOCKS_GUARD) do
+        get!(_INVOCATION_LOCKS, engine) do
+            ReentrantLock()
+        end
+    end
+end
+
+"""Canonical serialized invocation contract shared by supported host transports."""
+function invoke_agent!(engine::JLEngineCore, agent_name::AbstractString, message::AbstractString;
+        backend_id=nothing, backend_overrides=nothing, request_id=nothing, turn_id=string(uuid4()))
+    name = String(agent_name)
+    haskey(engine.mpf_profiles, name) || throw(ArgumentError("Unknown MPF agent: $name"))
+    return lock(_invocation_lock(engine)) do
+        run_turn!(engine, message; agent_name=name, backend_id=backend_id,
+            backend_overrides=backend_overrides, request_id=request_id, turn_id=turn_id)
+    end
+end
+
 function _signals_dict(signals::TurnSignals)
     return Dict{String, Any}(
         "sentiment" => signals.sentiment,

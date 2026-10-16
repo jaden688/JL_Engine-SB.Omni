@@ -4,6 +4,9 @@ using HTTP
 using JSON3
 
 @testset "Authenticated isolated MPF agent APIs" begin
+    previous_store = JLEngine._SHARED_TELEMETRY_STORE[]
+    mktempdir() do telemetry_root
+    open_telemetry_store(joinpath(telemetry_root, "execution_events.jsonl"); install_shared=true)
     root = normpath(joinpath(@__DIR__, ".."))
     config = EngineConfig(
         root_dir=root,
@@ -22,7 +25,7 @@ using JSON3
     @test mpf_api.token == "operator-managed-token"
     @test mpf_api.scopes == ["turn"]
 
-    spark = start_agent_api!(engine, AgentAPIConfig("sparkbyte", "SparkByte"; token="spark-token", backend_id="noop-stub"))
+    spark = start_agent_api!(engine, AgentAPIConfig("sparkbyte", "SparkByte"; token="spark-token", scopes=["turn", "events"], backend_id="noop-stub"))
     slappy = start_agent_api!(engine, AgentAPIConfig("slappy", "Slappy"; token="slappy-token", backend_id="noop-stub"))
     scoped = start_agent_api!(engine, AgentAPIConfig("scoped", "SparkByte"; token="scoped-token", scopes=String[], backend_id="noop-stub"))
     try
@@ -65,10 +68,20 @@ using JSON3
         spark_turn_id = String(spark_payload["turn_id"])
         @test any(event -> event["event"] == "backend_request_completed" && event["request_id"] == spark_request_id && event["turn_id"] == spark_turn_id, spark.events)
 
+        trace = HTTP.request("GET", base_spark * "/v1/agents/sparkbyte/events", ["Authorization" => "Bearer spark-token"])
+        trace_payload = JSON3.read(String(trace.body))
+        @test trace.status == 200
+        @test any(event -> event["event"] == "backend_request_completed" && event["request_id"] == spark_request_id, trace_payload["events"])
+        slappy_trace = HTTP.request("GET", base_slappy * "/v1/agents/slappy/events", ["Authorization" => "Bearer slappy-token"]; status_exception=false)
+        @test slappy_trace.status == 403
+        @test JSON3.read(String(slappy_trace.body))["error"]["code"] == "scope_forbidden"
+
         mismatch = @test_throws ArgumentError start_agent_api!(engine, AgentAPIConfig("public", "SparkByte"; token="required", host="0.0.0.0"))
     finally
         close_agent_api!(spark)
         close_agent_api!(slappy)
         close_agent_api!(scoped)
     end
+    end
+    set_shared_telemetry_store!(previous_store)
 end

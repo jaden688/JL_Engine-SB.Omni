@@ -103,6 +103,14 @@ function log_event(event::String, data::Dict{String,Any} = Dict{String,Any}())
     ), data)
     line = JSON.json(entry)
 
+    if isdefined(Main, :JLEngine) && isdefined(Main.JLEngine, :append_host_telemetry_event!)
+        try
+            Main.JLEngine.append_host_telemetry_event!(event, data)
+        catch telemetry_error
+            @warn "Shared event-store append failed" event=event exception=telemetry_error
+        end
+    end
+
     # ① Always write to JSONL (raw debug log)
     lock(_telem_lock) do
         open(_telem_path[], "a") do f

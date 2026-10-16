@@ -98,10 +98,24 @@ end
 
 function _agent_api_handler(api::AgentAPIServer, request::HTTP.Request)
     path = split(String(request.target), '?'; limit=2)[1]
+    events_path = "/v1/agents/$(api.config.agent_id)/events"
     if request.method == "GET" && path == "/health"
         return _api_json(200, Dict("ok" => true, "status" => "healthy", "agent_id" => api.config.agent_id))
     elseif request.method == "GET" && path == "/.well-known/agents.json"
         return _api_json(200, Dict("agents" => [Dict("id" => api.config.agent_id, "name" => api.config.agent_name, "endpoint" => "/v1/agents/$(api.config.agent_id)/turn")]))
+    elseif request.method == "GET" && path == events_path
+        request_id = string(uuid4())
+        client_ip = string(get(request.context, :ip, ""))
+        remote_bind = !(api.config.host in ("127.0.0.1", "::1", "localhost"))
+        remote_bind && !(client_ip in api.config.allowed_ips) &&
+            return _api_json(403, Dict("ok" => false, "request_id" => request_id, "error" => Dict("code" => "ip_forbidden", "message" => "Client address is not allowed")))
+        authorization = HTTP.header(request, "Authorization", "")
+        startswith(authorization, "Bearer ") && _api_constant_time_equal(authorization[8:end], api.config.token) ||
+            return _api_json(401, Dict("ok" => false, "request_id" => request_id, "error" => Dict("code" => "unauthorized", "message" => "A valid bearer token is required")), headers=["WWW-Authenticate" => "Bearer"])
+        "events" in api.config.scopes ||
+            return _api_json(403, Dict("ok" => false, "request_id" => request_id, "error" => Dict("code" => "scope_forbidden", "message" => "Token lacks the events scope")))
+        events = read_shared_telemetry_events(; agent_id=api.config.agent_id, limit=100)
+        return _api_json(200, Dict("ok" => true, "agent_id" => api.config.agent_id, "events" => events))
     end
 
     expected_path = "/v1/agents/$(api.config.agent_id)/turn"
@@ -136,7 +150,7 @@ function _agent_api_handler(api::AgentAPIServer, request::HTTP.Request)
     _api_event!(api, "agent_turn_started"; request_id=request_id, turn_id=turn_id, status="started")
     try
         result = lock(api.turn_lock) do
-            run_turn!(api.engine, String(message); agent_name=api.config.agent_name,
+            invoke_agent!(api.engine, api.config.agent_name, String(message);
                 backend_id=api.config.backend_id,
                 backend_overrides=api.config.backend_overrides,
                 request_id=request_id,
@@ -183,6 +197,7 @@ function start_agent_api!(engine::JLEngineCore, config::AgentAPIConfig)
     set_telemetry_sink!(isolated, event -> lock(api.event_lock) do
         push!(api.events, event)
         length(api.events) > 500 && deleteat!(api.events, 1:(length(api.events) - 500))
+        append_shared_telemetry_event!(event)
     end)
     api.server = HTTP.serve!(request -> _agent_api_handler(api, request), config.host, config.port; verbose=false, listenany=true)
     return api

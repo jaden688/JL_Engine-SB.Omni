@@ -4,6 +4,86 @@ using UUIDs
 
 const JL_TELEMETRY_SCHEMA = "jl-engine-event/v1"
 
+mutable struct JLTelemetryStore
+    path::String
+    lock::ReentrantLock
+end
+
+const _SHARED_TELEMETRY_STORE = Ref{Union{Nothing,JLTelemetryStore}}(nothing)
+
+function open_telemetry_store(path::AbstractString; install_shared::Bool=false)
+    resolved = abspath(String(path))
+    mkpath(dirname(resolved))
+    open(resolved, "a") do io
+        flush(io)
+    end
+    store = JLTelemetryStore(resolved, ReentrantLock())
+    install_shared && (_SHARED_TELEMETRY_STORE[] = store)
+    return store
+end
+
+function set_shared_telemetry_store!(store::Union{Nothing,JLTelemetryStore})
+    _SHARED_TELEMETRY_STORE[] = store
+    return store
+end
+
+function append_telemetry_event!(store::JLTelemetryStore, event::AbstractDict)
+    data = Dict{String,Any}(string(k) => _materialize_json(v) for (k,v) in pairs(event))
+    get(data, "schema", nothing) == JL_TELEMETRY_SCHEMA ||
+        throw(ArgumentError("Shared telemetry event must use schema $JL_TELEMETRY_SCHEMA"))
+    get!(data, "event_id", string(uuid4()))
+    get!(data, "timestamp_utc", string(Dates.now(Dates.UTC)))
+    lock(store.lock) do
+        open(store.path, "a") do io
+            write(io, JSON3.write(data), '\n')
+            flush(io)
+        end
+    end
+    return data
+end
+
+function append_shared_telemetry_event!(event::AbstractDict)
+    store = _SHARED_TELEMETRY_STORE[]
+    store === nothing && return nothing
+    return append_telemetry_event!(store, event)
+end
+
+function append_host_telemetry_event!(event_name::AbstractString, data::AbstractDict)
+    existing = get(data, "schema", nothing) == JL_TELEMETRY_SCHEMA ?
+        Dict{String,Any}(string(k) => _materialize_json(v) for (k,v) in pairs(data)) :
+        telemetry_event(event_name;
+            agent_name=String(get(data, "agent", get(data, "agent_name", ""))),
+            model=String(get(data, "model", "")),
+            tool_id=String(get(data, "tool_id", get(data, "tool_name", ""))),
+            result=get(data, "status", get(data, "result", nothing)),
+            status=String(get(data, "status", "ok")))
+    return append_shared_telemetry_event!(existing)
+end
+
+function read_telemetry_events(path::AbstractString; request_id=nothing, turn_id=nothing, agent_id=nothing, limit::Integer=100)
+    limit >= 1 || throw(ArgumentError("Telemetry query limit must be positive"))
+    resolved = abspath(String(path))
+    isfile(resolved) || return Dict{String,Any}[]
+    results = Dict{String,Any}[]
+    for line in eachline(resolved)
+        isempty(strip(line)) && continue
+        event = try _materialize_json(JSON3.read(line)) catch; continue end
+        event isa AbstractDict || continue
+        request_id === nothing || get(event, "request_id", nothing) == String(request_id) || continue
+        turn_id === nothing || get(event, "turn_id", nothing) == String(turn_id) || continue
+        agent_id === nothing || get(event, "agent_id", nothing) == String(agent_id) || continue
+        push!(results, Dict{String,Any}(string(k) => v for (k,v) in pairs(event)))
+    end
+    length(results) > limit && deleteat!(results, 1:(length(results) - Int(limit)))
+    return results
+end
+
+function read_shared_telemetry_events(; request_id=nothing, turn_id=nothing, agent_id=nothing, limit::Integer=100)
+    store = _SHARED_TELEMETRY_STORE[]
+    store === nothing && return Dict{String,Any}[]
+    return read_telemetry_events(store.path; request_id=request_id, turn_id=turn_id, agent_id=agent_id, limit=limit)
+end
+
 """Create a redacted, versioned event envelope shared by engine and API surfaces."""
 function telemetry_event(event::AbstractString;
         request_id=string(uuid4()), agent_id="", agent_name="", turn_id="",

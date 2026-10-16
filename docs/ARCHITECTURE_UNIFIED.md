@@ -4,7 +4,7 @@
 
 The canonical host remains Julia: JLEngine core under src/JLEngine/, the BYTE loop and tool dispatch under BYTE/src/, the A2A surface in a2a_server.jl, and the Python MCP bridge in mcp_server/server.py. These are distinct surfaces over a shared engine. The current repository does not isolate one inference process per MPF agent.
 
-Client UI, A2A and MCP surfaces call the Julia JLEngine host. The host applies behavior, signals, state and MPF profile; stores memory in SQLite and can use AutoIngest; then BYTE runs the model/tool loop. Tool policy and host execution remain operator-owned. OpenRouter or a local backend is downstream of the loop. Capsule import/export has a clean-process stub-backend test, and the JulianMetaMorph adapter runs its local quarry scout CLI without activating discovered code.
+Client UI, A2A and MCP surfaces call the Julia JLEngine host. A serialized `invoke_agent!` service now fronts HTTP turns, A2A chat, and the one-turn Julia CLI; MCP `run_turn` delegates through A2A. BYTE retains its own model/tool loop. Tool policy and host execution remain operator-owned. OpenRouter or a local backend is downstream of the loop. Capsule import/export has a clean-process stub-backend test, and the JulianMetaMorph adapter runs its local quarry scout CLI without activating discovered code.
 
 ## Agent application and model host
 
@@ -20,7 +20,7 @@ BYTE's live forge persists tool version, owner, allowed agents, host-code-execut
 
 BYTE `dispatch` now applies a host allow-list and the MPF extension policy documented in [Tool Authorization](TOOL_AUTHORIZATION.md). Forge ownership and operator-approved sharing are checked at that dispatch boundary. MCP's direct database tools and A2A task handling still use separate paths, so system-wide authorization parity is not established.
 
-`jl-engine-event/v1` provides request/agent/turn/model/tool identifiers, argument fingerprints, duration, bounded state snapshots, exception summaries, source SHA, and approval metadata. Core backend/API events and BYTE tool traces use this shape; BYTE tool arguments/results are omitted from the new events. Capsule functions emit through the optional sink, but migration and split experiments do not yet emit events. Durable replay, shared SQLite persistence across surfaces, and provider-equivalence traces remain incomplete.
+`jl-engine-event/v1` provides request/agent/turn/model/tool identifiers, argument fingerprints, duration, bounded state snapshots, exception summaries, source SHA, and approval metadata. The managed Julia host appends core events and BYTE events to `data/execution_events.jsonl`; authenticated per-agent API traces query only their own agent ID. BYTE's legacy detailed telemetry log remains alongside the shared redacted event store. Capsule functions emit through the optional sink, but MPF migration and split experiments do not yet emit events. Deterministic replay, task recovery, and provider-equivalence traces remain incomplete.
 
 ## Research boundary
 
@@ -28,4 +28,4 @@ The account scan found no verified reversible weight-sharding implementation. Th
 
 ## Verified baseline surfaces
 
-At the audited target SHA, BYTE defaults to localhost port 8081 with root/health and WebSocket handling; A2A defaults to localhost 8082 with health, agent cards, and JSON-RPC task/message routes; MCP defaults to stdio, with optional HTTP/SSE mode. The Julia host now has separate authenticated per-agent HTTP server handles with health/discovery and a turn endpoint. Each handle owns a fresh core instance and serializes its own turns. Tool execution routes and direct MCP/A2A bridging are not enabled by this API. Unified telemetry/replay is still incomplete. See [per-agent API usage and limits](AGENT_API.md). Capsule file lifecycle is tested at the same-checkout process boundary, with the limitations documented above.
+At the audited target SHA, BYTE defaults to localhost port 8081 with root/health and WebSocket handling; A2A defaults to localhost port 8082 with health, agent cards, and JSON-RPC task/message routes; MCP defaults to stdio, with optional HTTP/SSE mode. The Julia host now has separate authenticated per-agent HTTP handles with health/discovery, turns, and scoped trace queries. Each API handle owns a fresh core instance. Tool execution routes and direct MCP/A2A tool parity are not enabled. Durable event logging exists, while task supervision, deterministic replay, and restart recovery remain incomplete. See [per-agent API usage and limits](AGENT_API.md) and the [CLI usage](CLI.md). Capsule file lifecycle is tested at the same-checkout process boundary, with the limitations documented above.
