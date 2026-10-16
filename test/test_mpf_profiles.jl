@@ -43,10 +43,39 @@ using JLEngine
         @test decoded["surfaces"][1]["enabled"] == false
     end
 
-    @test_throws ArgumentError migrate_mpf_profile(Dict("schema_version" => "mpf-v5", "identity" => Dict()))
-    @test_throws ArgumentError migrate_mpf_profile(Dict("schema_version" => "mpf-v6", "identity" => Dict()))
+    v5_profile = Dict{String, Any}(
+        "schema_version" => "mpf-v5",
+        "name" => "Schema Compatible",
+        "kind" => "personality",
+        "identity" => Dict("name" => "Schema Compatible", "role" => "test"),
+        "unknown_extension" => Dict("nested" => [1, "keep", true]),
+    )
+    v5_envelope = migrate_mpf_profile(v5_profile)
+    @test v5_envelope["source_schema_version"] == "mpf-v5"
+    @test v5_envelope["profile"] == v5_profile
+    @test restore_mpf_source_profile(v5_envelope) == v5_profile
+    @test_throws ArgumentError migrate_mpf_profile(merge(copy(v5_profile), Dict("kind" => "unknown")))
+
+    v6_example_shape = Dict{String, Any}(
+        "schema_version" => "mpf-v6",
+        "identity" => Dict("name" => "SparkByte", "role" => "assistant"),
+        "behavior" => Dict("core_directives" => ["help"]),
+    )
+    v6_error = try
+        migrate_mpf_profile(v6_example_shape)
+        ""
+    catch error
+        sprint(showerror, error)
+    end
+    @test occursin("published v6 schema declares mpf-v5", v6_error)
+    @test_throws ArgumentError restore_mpf_source_profile(Dict(
+        "schema_version" => MPF_RUNTIME_PROFILE_VERSION,
+        "source_schema_version" => "mpf-v6",
+        "profile" => v6_example_shape,
+    ))
     legacy = Dict("identity" => Dict("name" => "legacy"), "custom_field" => Dict("kept" => true))
     migrated = migrate_mpf_profile(legacy)
     @test migrated["profile"] == legacy
+    @test restore_mpf_source_profile(migrated) == legacy
     @test migrate_mpf_profile(migrated) == migrated
 end

@@ -10,6 +10,8 @@ Client UI, A2A and MCP surfaces call the Julia JLEngine host. The host applies b
 
 MPF profile data selects identity, behavioral instructions, tool capabilities, memory policy, and backend configuration. The model host executes inference. These are separate portability units: a capsule can describe an agent application while requiring a remote or local inference host. The Julia runtime exports and imports a capsule plus a hashed memory artifact, resolves secrets through a host callback, restores behavior/memory state, and has a clean-process stub-backend test. Imported tools remain declarations and surfaces are not started. The state map is still keyed by display name, and installation-to-installation compatibility is not yet verified.
 
+MPF source-version findings and the supported reversible v5 wrapper are recorded in [MPF compatibility](MPF_COMPATIBILITY.md). The discovered v6 schema collision remains an explicit load error.
+
 ## Ingestion, tools, and evidence
 
 Julia AutoIngest uses repository indexing and SQLite FTS. JulianMetaMorph includes a separate quarry and provenance-backed forge. BYTE can query Julian's local allow-listed scout or run its existing hunt CLI; the Julia adapter returns repository/path/license/allow status and explicitly does not activate code. Missing source SHAs are recorded as unavailable. Promotion from a candidate into BYTE's forge remains a separate operator-reviewed step.

@@ -24,12 +24,32 @@ load_agent_file(path::AbstractString) = load_json_safely(path)
 const MPF_RUNTIME_PROFILE_VERSION = "jl-mpf-runtime/v1"
 const MPF_LEGACY_PROFILE_VERSION = "repository-profile/unversioned"
 
+function _validate_mpf_v5_source(profile::AbstractDict)
+    get(profile, "schema_version", nothing) == "mpf-v5" ||
+        throw(ArgumentError("MPF v5 document must declare schema_version=mpf-v5"))
+    get(profile, "name", nothing) isa AbstractString && !isempty(strip(String(profile["name"]))) ||
+        throw(ArgumentError("MPF v5 document requires a non-empty top-level name"))
+    get(profile, "kind", nothing) in ("personality", "task_agent") ||
+        throw(ArgumentError("MPF v5 document requires kind=personality or kind=task_agent"))
+    identity = get(profile, "identity", nothing)
+    core_identity = get(profile, "core_identity", nothing)
+    identity isa AbstractDict || core_identity isa AbstractDict ||
+        throw(ArgumentError("MPF v5 document requires identity or core_identity"))
+    if identity isa AbstractDict
+        get(identity, "name", nothing) isa AbstractString && get(identity, "role", nothing) isa AbstractString ||
+            throw(ArgumentError("MPF v5 identity requires string name and role fields"))
+    end
+    return true
+end
+
 """
     migrate_mpf_profile(profile; from_version=nothing)
 
-Wrap a legacy repository MPF profile in the host's versioned envelope while preserving
-the full original profile. Upstream mpf-v5/mpf-v6 migration is rejected until the source
-schemas have a consistent versioned contract.
+Wrap a source MPF document in the host runtime envelope without modifying its
+contents. `restore_mpf_source_profile` reverses this wrapper exactly. MPF v6 is
+rejected because its checked-in schema is a byte-identical v5 schema whose
+`schema_version` constant is still `mpf-v5`; its v6 example also omits the
+schema's required top-level `name` and `kind` fields.
 """
 function migrate_mpf_profile(profile; from_version=nothing)
     profile isa AbstractDict || throw(ArgumentError("MPF profile must be a JSON object"))
@@ -45,14 +65,30 @@ function migrate_mpf_profile(profile; from_version=nothing)
     source_version = from_version === nothing ? (declared === nothing ? MPF_LEGACY_PROFILE_VERSION : String(declared)) : String(from_version)
     source_version in (MPF_LEGACY_PROFILE_VERSION, "mpf-v5", "mpf-v6") ||
         throw(ArgumentError("Unsupported MPF source schema version: $source_version"))
-    source_version in ("mpf-v5", "mpf-v6") && throw(ArgumentError("$source_version migration is unsupported: inspected upstream schema files need an authoritative migration contract"))
+    if source_version == "mpf-v5"
+        _validate_mpf_v5_source(profile)
+    elseif source_version == "mpf-v6"
+        throw(ArgumentError("MPF v6 migration is blocked: the published v6 schema declares mpf-v5 and its example is not valid against that schema"))
+    end
 
     return Dict{String, Any}(
         "schema_version" => MPF_RUNTIME_PROFILE_VERSION,
-        "source_schema_version" => MPF_LEGACY_PROFILE_VERSION,
+        "source_schema_version" => source_version,
         "profile" => _materialize_json(profile),
         "extensions" => Dict{String, Any}(),
     )
+end
+
+"""Return the exact source profile wrapped by a JL Engine MPF runtime envelope."""
+function restore_mpf_source_profile(envelope::AbstractDict)
+    get(envelope, "schema_version", nothing) == MPF_RUNTIME_PROFILE_VERSION ||
+        throw(ArgumentError("Cannot restore MPF source profile from an unsupported runtime envelope"))
+    profile = get(envelope, "profile", nothing)
+    profile isa AbstractDict || throw(ArgumentError("MPF runtime envelope has no source profile object"))
+    source_version = get(envelope, "source_schema_version", nothing)
+    source_version in (MPF_LEGACY_PROFILE_VERSION, "mpf-v5") ||
+        throw(ArgumentError("Cannot restore unsupported MPF source schema version: $(source_version)"))
+    return _materialize_json(profile)
 end
 
 function load_mpf_agent_profile(path::AbstractString)
