@@ -5,6 +5,7 @@ import sqlite3
 from pathlib import Path
 from time import time
 from typing import TYPE_CHECKING
+import re
 
 from .models import RepoFile, RepoSnapshot, ScoutHit
 
@@ -71,12 +72,106 @@ class QuarryStore:
     CREATE INDEX IF NOT EXISTS findings_hunt ON findings(hunt_id);
     CREATE INDEX IF NOT EXISTS findings_cat  ON findings(category, subcategory);
     CREATE INDEX IF NOT EXISTS findings_parent ON findings(parent_id);
+    CREATE TABLE IF NOT EXISTS hf_models (
+        model_id TEXT PRIMARY KEY,
+        url TEXT NOT NULL,
+        pipeline TEXT DEFAULT '',
+        library TEXT DEFAULT '',
+        downloads INTEGER DEFAULT 0,
+        likes INTEGER DEFAULT 0,
+        license TEXT DEFAULT 'UNKNOWN',
+        jm_role TEXT DEFAULT '',
+        jm_capability TEXT DEFAULT '',
+        jm_metadata_json TEXT DEFAULT '{}',
+        source_file TEXT DEFAULT '',
+        updated_at REAL NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS hf_models_rank ON hf_models(downloads DESC, likes DESC);
     """
 
-    def __init__(self, db_path: str | Path = "data/quarry.db") -> None:
+    def __init__(self, db_path: str | Path = "data/quarry.db", *, genome_dir: str | Path | None = None) -> None:
         self.db_path = Path(db_path)
+        self.genome_dir = Path(genome_dir) if genome_dir is not None else None
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
         self._ensure_schema()
+
+    def hf_count(self) -> int:
+        with self._connect() as conn:
+            return int(conn.execute("SELECT COUNT(*) FROM hf_models").fetchone()[0])
+
+    def ingest_genome(self) -> dict[str, int]:
+        """Ingest local Hugging Face model JSONL files; never downloads remote data."""
+        if self.genome_dir is None or not self.genome_dir.is_dir():
+            return {"files": 0, "ingested": 0, "skipped": 0}
+        files = sorted(self.genome_dir.glob("*.jsonl"))
+        ingested = skipped = 0
+        with self._connect() as conn:
+            for path in files:
+                with path.open("r", encoding="utf-8") as stream:
+                    for line in stream:
+                        if not line.strip():
+                            continue
+                        try:
+                            item = json.loads(line)
+                        except json.JSONDecodeError:
+                            skipped += 1
+                            continue
+                        if not isinstance(item, dict):
+                            skipped += 1
+                            continue
+                        model_id = item.get("id") or item.get("modelId")
+                        if not isinstance(model_id, str) or not model_id.strip():
+                            skipped += 1
+                            continue
+                        metadata = item.get("jm_metadata")
+                        if not isinstance(metadata, dict):
+                            metadata = {}
+                        url = item.get("url") or f"https://huggingface.co/{model_id}"
+                        conn.execute(
+                            """INSERT INTO hf_models (
+                                model_id,url,pipeline,library,downloads,likes,license,jm_role,
+                                jm_capability,jm_metadata_json,source_file,updated_at
+                            ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)
+                            ON CONFLICT(model_id) DO UPDATE SET url=excluded.url,pipeline=excluded.pipeline,
+                                library=excluded.library,downloads=excluded.downloads,likes=excluded.likes,
+                                license=excluded.license,jm_role=excluded.jm_role,jm_capability=excluded.jm_capability,
+                                jm_metadata_json=excluded.jm_metadata_json,source_file=excluded.source_file,
+                                updated_at=excluded.updated_at""",
+                            (
+                                model_id.strip(), str(url), str(item.get("pipeline_tag", item.get("pipeline", ""))),
+                                str(item.get("library_name", item.get("library", ""))),
+                                max(0, int(item.get("downloads", 0) or 0)), max(0, int(item.get("likes", 0) or 0)),
+                                str(item.get("license", "UNKNOWN")), str(metadata.get("role", item.get("jm_role", ""))),
+                                str(metadata.get("capability", item.get("jm_capability", ""))),
+                                json.dumps(metadata), str(path), time(),
+                            ),
+                        )
+                        ingested += 1
+            conn.commit()
+        return {"files": len(files), "ingested": ingested, "skipped": skipped}
+
+    def search_hf(self, query: str, *, limit: int = 8) -> list[dict]:
+        terms = [term for term in re.findall(r"[A-Za-z0-9_.-]+", query.lower()) if term]
+        if not terms or limit <= 0:
+            return []
+        clauses = " OR ".join(
+            "lower(model_id || ' ' || pipeline || ' ' || library || ' ' || jm_role || ' ' || jm_capability || ' ' || jm_metadata_json) LIKE ?"
+            for _ in terms
+        )
+        params = tuple(f"%{term}%" for term in terms) + (int(limit),)
+        with self._connect() as conn:
+            rows = conn.execute(
+                f"SELECT * FROM hf_models WHERE {clauses} ORDER BY downloads DESC, likes DESC LIMIT ?", params
+            ).fetchall()
+        return [
+            {
+                "id": row["model_id"], "url": row["url"], "pipeline": row["pipeline"],
+                "library": row["library"], "downloads": row["downloads"], "likes": row["likes"],
+                "license": row["license"], "jm_role": row["jm_role"], "jm_capability": row["jm_capability"],
+                "jm_metadata": json.loads(row["jm_metadata_json"] or "{}"), "score": float(row["downloads"] + row["likes"]),
+            }
+            for row in rows
+        ]
 
     def _connect(self) -> sqlite3.Connection:
         conn = sqlite3.connect(self.db_path)
