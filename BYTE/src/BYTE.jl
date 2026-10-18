@@ -281,7 +281,7 @@ function _execute_tool_call(ws, engine, name::String, args; loop_iter::Int=0)
     _ws_send(ws, out_tool)
     log_ws_message_out(out_tool)
     _send_tool_start(ws, name)
-    log_tool_call(name, args, loop_iter)
+    log_tool_call(name, args, loop_iter; agent=string(engine.current_agent_name))
     log_cognitive_tool(name, "start", "Executing tool_$(name)")
 
     t0 = datetime2unix(now())
@@ -302,7 +302,7 @@ function _execute_tool_call(ws, engine, name::String, args; loop_iter::Int=0)
     result_dict = result isa AbstractDict ? result : Dict("result" => string(result))
 
     _send_tool_done(ws, name, result_dict, elapsed)
-    log_tool_result(name, result_dict, loop_iter; elapsed_ms=elapsed)
+    log_tool_result(name, result_dict, loop_iter; elapsed_ms=elapsed, agent=string(engine.current_agent_name))
 
     status = haskey(result_dict, "error") ? "error" : "done"
     preview = haskey(result_dict, "error") ? string(result_dict["error"]) : "completed in $(elapsed)ms"

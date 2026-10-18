@@ -4,7 +4,10 @@ mutable struct JLEngineCore
     master_config::Dict{String, Any}
     core_rules::Vector{String}
     mpf_profiles::Dict{String, MPFProfile}
+    capsule_agent_data::Dict{String, Dict{String, Any}}
+    capsule_backends::Dict{String, Dict{String, Any}}
     agent_state::Dict{String, Any}
+    agent_runtime_states::Dict{String, Dict{String, Any}}
     behavior_engine::BehaviorStateMachine
     emotional_aperture::EmotionalAperture
     signal_scorer::SignalScorer
@@ -22,6 +25,7 @@ mutable struct JLEngineCore
     # Cognitive callback — set by BYTE.init() to push live engine state to UI terminal.
     # Signature: fn(snapshot::Dict, event::Symbol) -> nothing
     cognitive_callback::Any
+    telemetry_sink::Any
 end
 
 function JLEngineCore(config::EngineConfig=EngineConfig())
@@ -38,7 +42,10 @@ function JLEngineCore(config::EngineConfig=EngineConfig())
         master_config,
         core_rules,
         mpf_profiles,
+        Dict{String, Dict{String, Any}}(),
+        Dict{String, Dict{String, Any}}(),
         agent_state,
+        Dict{String, Dict{String, Any}}(),
         BehaviorStateMachine(resolve_path(config.root_dir, config.behavior_states_file)),
         EmotionalAperture(agent_state=agent_state),
         SignalScorer(resolve_path(config.root_dir, config.signal_lexicon_file)),
@@ -54,8 +61,102 @@ function JLEngineCore(config::EngineConfig=EngineConfig())
         "flop",
         0.5,
         nothing,    # cognitive_callback — installed by BYTE.init()
+        nothing,    # telemetry_sink — optional structured event consumer
     )
     set_agent!(engine, config.default_agent_name)
+    return engine
+end
+
+function _capture_agent_runtime_state(engine::JLEngineCore)
+    behavior = engine.behavior_engine
+    aperture = engine.emotional_aperture
+    rhythm = engine.rhythm_engine
+    return Dict{String, Any}(
+        "behavior" => Dict{String, Any}(
+            "row" => behavior.current_row,
+            "column" => behavior.current_col,
+            "gating_advice" => deepcopy(behavior.gating_advice),
+            "blend_weight" => behavior.blend_weight,
+        ),
+        "aperture" => Dict{String, Any}(
+            "current_emotion" => aperture.current_emotion,
+            "current_emotion_meta" => deepcopy(aperture.current_emotion_meta),
+            "focus_level" => aperture.focus_level,
+            "overload_level" => aperture.overload_level,
+            "drift_bias" => aperture.drift_bias,
+            "recent_sentiment" => aperture.recent_sentiment,
+            "last_state" => deepcopy(aperture.last_state),
+        ),
+        "rhythm" => Dict{String, Any}(
+            "default_mode" => rhythm.default_mode,
+            "momentum" => rhythm.momentum,
+            "attractor" => rhythm.attractor,
+            "last_state" => deepcopy(rhythm.last_state),
+        ),
+        "state_manager" => export_snapshot(engine.state_manager),
+        "dynamic_trait_weight" => engine.agent_manager.dynamic_trait_weight,
+        "emotion" => deepcopy(engine.agent_state),
+        "current_gait" => engine.current_gait,
+        "current_rhythm_mode" => engine.current_rhythm_mode,
+        "stability_score" => engine.stability_score,
+    )
+end
+
+function _reset_agent_runtime_state!(engine::JLEngineCore)
+    engine.behavior_engine = BehaviorStateMachine(resolve_path(engine.config.root_dir, engine.config.behavior_states_file))
+
+    engine.agent_state["emotion"] = nothing
+    engine.agent_state["emotion_meta"] = nothing
+    reset!(engine.emotional_aperture)
+    set_agent_state!(engine.emotional_aperture, engine.agent_state)
+    engine.rhythm_engine = RhythmEngine()
+    reset!(engine.state_manager)
+    engine.agent_manager.dynamic_trait_weight = 0.5
+    engine.current_gait = "walk"
+    engine.current_rhythm_mode = "flop"
+    engine.stability_score = 0.5
+    return engine
+end
+
+function _restore_agent_runtime_state!(engine::JLEngineCore, saved::AbstractDict)
+    behavior = get(saved, "behavior", Dict{String, Any}())
+    set_state_by_coords!(engine.behavior_engine, _int_or(get(behavior, "row", 2), 2), _int_or(get(behavior, "column", 1), 1))
+    engine.behavior_engine.gating_advice = deepcopy(get(behavior, "gating_advice", Dict{String, Any}("level" => "allow", "weight" => 0.0)))
+    engine.behavior_engine.blend_weight = _float_or(get(behavior, "blend_weight", 0.0), 0.0)
+    _compute_blend!(engine.behavior_engine)
+
+    aperture_state = get(saved, "aperture", Dict{String, Any}())
+    engine.emotional_aperture.current_emotion = get(aperture_state, "current_emotion", nothing)
+    engine.emotional_aperture.current_emotion_meta = deepcopy(get(aperture_state, "current_emotion_meta", nothing))
+    engine.emotional_aperture.focus_level = _float_or(get(aperture_state, "focus_level", 0.0), 0.0)
+    engine.emotional_aperture.overload_level = _float_or(get(aperture_state, "overload_level", 0.0), 0.0)
+    engine.emotional_aperture.drift_bias = _float_or(get(aperture_state, "drift_bias", 0.0), 0.0)
+    engine.emotional_aperture.recent_sentiment = _float_or(get(aperture_state, "recent_sentiment", 0.0), 0.0)
+    engine.emotional_aperture.last_state = deepcopy(get(aperture_state, "last_state", engine.emotional_aperture.last_state))
+
+    rhythm = get(saved, "rhythm", Dict{String, Any}())
+    engine.rhythm_engine.default_mode = String(get(rhythm, "default_mode", "flip"))
+    engine.rhythm_engine.momentum = _float_or(get(rhythm, "momentum", 0.0), 0.0)
+    engine.rhythm_engine.attractor = String(get(rhythm, "attractor", "flip"))
+    engine.rhythm_engine.last_state = deepcopy(get(rhythm, "last_state", nothing))
+
+    modulation = get(saved, "state_manager", Dict{String, Any}())
+    engine.state_manager.state = ModulationState(
+        emotional_drift=_float_or(get(modulation, "emotional_drift", 0.0), 0.0),
+        rhythm_momentum=_float_or(get(modulation, "rhythm_momentum", 0.0), 0.0),
+        gait_bias=_float_or(get(modulation, "gait_bias", 0.0), 0.0),
+        behavior_blend=_float_or(get(modulation, "behavior_blend", 0.0), 0.0),
+        last_sentiment=_float_or(get(modulation, "last_sentiment", 0.0), 0.0),
+        attractor=_float_or(get(modulation, "attractor", 0.5), 0.5),
+        turn_count=_int_or(get(modulation, "turn_count", 0), 0),
+    )
+    engine.agent_manager.dynamic_trait_weight = clamp(_float_or(get(saved, "dynamic_trait_weight", 0.5), 0.5), 0.0, 1.0)
+    emotions = get(saved, "emotion", Dict{String, Any}())
+    engine.agent_state["emotion"] = get(emotions, "emotion", nothing)
+    engine.agent_state["emotion_meta"] = deepcopy(get(emotions, "emotion_meta", nothing))
+    engine.current_gait = String(get(saved, "current_gait", "walk"))
+    engine.current_rhythm_mode = String(get(saved, "current_rhythm_mode", "flop"))
+    engine.stability_score = clamp(_float_or(get(saved, "stability_score", 0.5), 0.5), 0.0, 1.0)
     return engine
 end
 
@@ -70,26 +171,54 @@ function set_cognitive_callback!(engine::JLEngineCore, fn)
     return
 end
 
+set_telemetry_sink!(engine::JLEngineCore, fn) = (engine.telemetry_sink = fn; engine)
+
 function set_agent!(engine::JLEngineCore, agent_name::AbstractString)
+    previous_name = engine.current_agent_name
     selected_name = haskey(engine.mpf_profiles, agent_name) ? String(agent_name) : engine.config.default_agent_name
     profile = get(engine.mpf_profiles, selected_name, nothing)
     profile === nothing && return false
+
+    if engine.current_agent_file !== nothing
+        engine.agent_runtime_states[engine.current_agent_name] = _capture_agent_runtime_state(engine)
+    end
 
     engine.current_agent_name = selected_name
     engine.current_agent_file = profile.agent_file
     engine.agent_state["emotion"] = nothing
     engine.agent_state["emotion_meta"] = nothing
 
-    agent_path = resolve_path(engine.config.root_dir, joinpath(engine.config.agents_dir, profile.agent_file))
-    engine.current_agent_data = isfile(agent_path) ? load_agent_file(agent_path) : Dict{String, Any}()
+    if haskey(engine.capsule_agent_data, selected_name)
+        engine.current_agent_data = deepcopy(engine.capsule_agent_data[selected_name])
+    else
+        agent_path = resolve_path(engine.config.root_dir, joinpath(engine.config.agents_dir, profile.agent_file))
+        engine.current_agent_data = isfile(agent_path) ? load_agent_file(agent_path) : Dict{String, Any}()
+    end
     set_agent_state!(engine.emotional_aperture, engine.agent_state)
     set_emotion_palette!(engine.emotional_aperture, get(engine.current_agent_data, "emotion_palette", Any[]))
+    set_drive_type!(engine.emotional_aperture, "spur")
     profile.drive_type !== nothing && set_drive_type!(engine.emotional_aperture, profile.drive_type)
     set_active_agent!(engine.agent_manager, selected_name, engine.current_agent_data, engine.mpf_profiles)
 
-    engine.current_gait = "walk"
-    engine.current_rhythm_mode = "flop"
-    engine.stability_score = 0.5
+    saved_state = get(engine.agent_runtime_states, selected_name, nothing)
+    if saved_state === nothing
+        _reset_agent_runtime_state!(engine)
+    else
+        _restore_agent_runtime_state!(engine, saved_state)
+    end
+    _emit_telemetry!(engine.telemetry_sink, telemetry_event(
+        "mpf_profile_activated";
+        agent_id=lowercase(replace(selected_name, r"[^A-Za-z0-9._-]" => "-")),
+        agent_name=selected_name,
+        state_snapshot=Dict("runtime_schema" => MPF_RUNTIME_PROFILE_VERSION, "source_profile" => profile.agent_file),
+    ))
+    previous_name != selected_name && _emit_telemetry!(engine.telemetry_sink, telemetry_event(
+        "agent_state_transition";
+        agent_id=lowercase(replace(selected_name, r"[^A-Za-z0-9._-]" => "-")),
+        agent_name=selected_name,
+        result="activated",
+        state_snapshot=Dict("behavior" => export_snapshot(engine.state_manager), "gait" => engine.current_gait, "rhythm_mode" => engine.current_rhythm_mode),
+    ))
     return true
 end
 
@@ -234,7 +363,7 @@ end
 
 get_llm_boot_prompt(engine::JLEngineCore, target::AbstractString="generic_llm") = get_llm_boot_prompt(engine.current_agent_data, target)
 
-function run_turn!(engine::JLEngineCore, user_message::AbstractString; agent_name=nothing, backend_id=nothing, backend_overrides=nothing)
+function run_turn!(engine::JLEngineCore, user_message::AbstractString; agent_name=nothing, backend_id=nothing, backend_overrides=nothing, request_id=nothing, turn_id=string(uuid4()))
     snapshot = analyze_turn!(engine, user_message; agent_name=agent_name)
     messages = _build_messages(engine, user_message, snapshot)
     sampling_bias = get(snapshot, "mpf_sampling_bias", Dict{String, Any}())
@@ -253,8 +382,39 @@ function run_turn!(engine::JLEngineCore, user_message::AbstractString; agent_nam
             1.0,
         ),
     )
-    backend = backend_id === nothing ? get_brain_backend() : get_backend(String(backend_id); overrides=backend_overrides)
-    reply, backend_meta = generate(backend, messages; options=options)
+    capsule_backend = get(engine.capsule_backends, engine.current_agent_name, nothing)
+    backend = if backend_id !== nothing
+        get_backend(String(backend_id); overrides=backend_overrides)
+    elseif capsule_backend !== nothing
+        provider = String(get(capsule_backend, "provider", "noop"))
+        backend_name = provider == "openrouter" ? "openrouter" : "noop-stub"
+        get_backend(backend_name; overrides=capsule_backend)
+    else
+        get_brain_backend()
+    end
+    model = String(get(backend.config, "model", get(backend.config, "model_name", "")))
+    _emit_telemetry!(engine.telemetry_sink, telemetry_event(
+        "backend_request_started"; request_id=request_id, agent_id=lowercase(replace(engine.current_agent_name, r"[^A-Za-z0-9._-]" => "-")),
+        agent_name=engine.current_agent_name, turn_id=turn_id, model=model, status="started",
+    ))
+    backend_started = time()
+    local reply, backend_meta
+    try
+        reply, backend_meta = generate(backend, messages; options=options)
+    catch error
+        _emit_telemetry!(engine.telemetry_sink, telemetry_event(
+            "backend_request_failed"; request_id=request_id, agent_id=lowercase(replace(engine.current_agent_name, r"[^A-Za-z0-9._-]" => "-")),
+            agent_name=engine.current_agent_name, turn_id=turn_id, model=model, duration_ms=(time() - backend_started) * 1000,
+            exception=error, status="error",
+        ))
+        rethrow()
+    end
+    _emit_telemetry!(engine.telemetry_sink, telemetry_event(
+        "backend_request_completed"; request_id=request_id, agent_id=lowercase(replace(engine.current_agent_name, r"[^A-Za-z0-9._-]" => "-")),
+        agent_name=engine.current_agent_name, turn_id=turn_id, model=String(get(backend_meta, "model", model)),
+        duration_ms=(time() - backend_started) * 1000, status=get(backend_meta, "error", nothing) === nothing ? "ok" : "error",
+        state_snapshot=Dict("behavior" => get(snapshot, "behavior_state", Dict{String, Any}()), "gait" => engine.current_gait, "rhythm_mode" => engine.current_rhythm_mode),
+    ))
     context = record_turn!(engine, user_message, reply; snapshot=snapshot)
 
     # ── Cognitive hook: full turn complete ─────────────────────────────
@@ -271,6 +431,28 @@ function run_turn!(engine::JLEngineCore, user_message::AbstractString; agent_nam
         "telemetry" => merge(snapshot, Dict{String, Any}("backend_meta" => backend_meta, "messages" => messages)),
         "memory_context" => context,
     )
+end
+
+const _INVOCATION_LOCKS = WeakKeyDict{JLEngineCore,ReentrantLock}()
+const _INVOCATION_LOCKS_GUARD = ReentrantLock()
+
+function _invocation_lock(engine::JLEngineCore)
+    return lock(_INVOCATION_LOCKS_GUARD) do
+        get!(_INVOCATION_LOCKS, engine) do
+            ReentrantLock()
+        end
+    end
+end
+
+"""Canonical serialized invocation contract shared by supported host transports."""
+function invoke_agent!(engine::JLEngineCore, agent_name::AbstractString, message::AbstractString;
+        backend_id=nothing, backend_overrides=nothing, request_id=nothing, turn_id=string(uuid4()))
+    name = String(agent_name)
+    haskey(engine.mpf_profiles, name) || throw(ArgumentError("Unknown MPF agent: $name"))
+    return lock(_invocation_lock(engine)) do
+        run_turn!(engine, message; agent_name=name, backend_id=backend_id,
+            backend_overrides=backend_overrides, request_id=request_id, turn_id=turn_id)
+    end
 end
 
 function _signals_dict(signals::TurnSignals)

@@ -21,6 +21,125 @@ end
 
 load_agent_file(path::AbstractString) = load_json_safely(path)
 
+const MPF_RUNTIME_PROFILE_VERSION = "jl-mpf-runtime/v1"
+const MPF_LEGACY_PROFILE_VERSION = "repository-profile/unversioned"
+
+function _validate_mpf_v5_source(profile::AbstractDict)
+    get(profile, "schema_version", nothing) == "mpf-v5" ||
+        throw(ArgumentError("MPF v5 document must declare schema_version=mpf-v5"))
+    get(profile, "name", nothing) isa AbstractString && !isempty(strip(String(profile["name"]))) ||
+        throw(ArgumentError("MPF v5 document requires a non-empty top-level name"))
+    get(profile, "kind", nothing) in ("personality", "task_agent") ||
+        throw(ArgumentError("MPF v5 document requires kind=personality or kind=task_agent"))
+    identity = get(profile, "identity", nothing)
+    core_identity = get(profile, "core_identity", nothing)
+    identity isa AbstractDict || core_identity isa AbstractDict ||
+        throw(ArgumentError("MPF v5 document requires identity or core_identity"))
+    if identity isa AbstractDict
+        get(identity, "name", nothing) isa AbstractString && get(identity, "role", nothing) isa AbstractString ||
+            throw(ArgumentError("MPF v5 identity requires string name and role fields"))
+    end
+    return true
+end
+
+"""
+    migrate_mpf_profile(profile; from_version=nothing)
+
+Wrap a source MPF document in the host runtime envelope without modifying its
+contents. `restore_mpf_source_profile` reverses this wrapper exactly. MPF v6 is
+rejected because its checked-in schema is a byte-identical v5 schema whose
+`schema_version` constant is still `mpf-v5`; its v6 example also omits the
+schema's required top-level `name` and `kind` fields.
+"""
+function migrate_mpf_profile(profile; from_version=nothing)
+    profile isa AbstractDict || throw(ArgumentError("MPF profile must be a JSON object"))
+
+    if get(profile, "schema_version", nothing) == MPF_RUNTIME_PROFILE_VERSION && haskey(profile, "profile")
+        _capsule_dict(profile["profile"]) || throw(ArgumentError("Versioned MPF envelope profile must be an object"))
+        normalized = _materialize_json(profile)
+        normalized["extensions"] = _capsule_dict(get(normalized, "extensions", nothing)) ? normalized["extensions"] : Dict{String, Any}()
+        return normalized
+    end
+
+    declared = get(profile, "schema_version", nothing)
+    source_version = from_version === nothing ? (declared === nothing ? MPF_LEGACY_PROFILE_VERSION : String(declared)) : String(from_version)
+    source_version in (MPF_LEGACY_PROFILE_VERSION, "mpf-v5", "mpf-v6") ||
+        throw(ArgumentError("Unsupported MPF source schema version: $source_version"))
+    if source_version == "mpf-v5"
+        _validate_mpf_v5_source(profile)
+    elseif source_version == "mpf-v6"
+        throw(ArgumentError("MPF v6 migration is blocked: the published v6 schema declares mpf-v5 and its example is not valid against that schema"))
+    end
+
+    return Dict{String, Any}(
+        "schema_version" => MPF_RUNTIME_PROFILE_VERSION,
+        "source_schema_version" => source_version,
+        "profile" => _materialize_json(profile),
+        "extensions" => Dict{String, Any}(),
+    )
+end
+
+"""Return the exact source profile wrapped by a JL Engine MPF runtime envelope."""
+function restore_mpf_source_profile(envelope::AbstractDict)
+    get(envelope, "schema_version", nothing) == MPF_RUNTIME_PROFILE_VERSION ||
+        throw(ArgumentError("Cannot restore MPF source profile from an unsupported runtime envelope"))
+    profile = get(envelope, "profile", nothing)
+    profile isa AbstractDict || throw(ArgumentError("MPF runtime envelope has no source profile object"))
+    source_version = get(envelope, "source_schema_version", nothing)
+    source_version in (MPF_LEGACY_PROFILE_VERSION, "mpf-v5") ||
+        throw(ArgumentError("Cannot restore unsupported MPF source schema version: $(source_version)"))
+    return _materialize_json(profile)
+end
+
+function load_mpf_agent_profile(path::AbstractString)
+    isfile(path) || throw(ArgumentError("MPF profile file does not exist: $path"))
+    raw = load_agent_file(path)
+    isempty(raw) && throw(ArgumentError("MPF profile file is empty or invalid: $path"))
+    return migrate_mpf_profile(raw)
+end
+
+"""Normalize declared MPF tool IDs into non-executable capsule contracts."""
+function mpf_tool_contracts(profile::AbstractDict)
+    core_tools = get(profile, "core_tools", Dict{String, Any}())
+    core_tools isa AbstractDict || return Dict{String, Any}[]
+    families = get(core_tools, "tool_families", Dict{String, Any}())
+    families isa AbstractDict || return Dict{String, Any}[]
+
+    contracts = Dict{String, Any}[]
+    seen = Set{String}()
+    for (family_name, family) in pairs(families)
+        family isa AbstractDict || continue
+        raw_tools = get(family, "tools", Any[])
+        raw_tools isa AbstractVector || continue
+        for raw_tool in raw_tools
+            raw_tool isa AbstractDict || continue
+            tool_id = get(raw_tool, "id", nothing)
+            tool_id isa AbstractString || continue
+            id = String(tool_id)
+            id in seen && continue
+            push!(seen, id)
+            input_schema = get(raw_tool, "input_schema", nothing)
+            output_schema = get(raw_tool, "output_schema", nothing)
+            has_io_schema = input_schema isa AbstractDict && output_schema isa AbstractDict
+            push!(contracts, Dict{String, Any}(
+                "id" => id,
+                "version" => String(get(raw_tool, "version", "unversioned-profile")),
+                "input_schema" => input_schema isa AbstractDict ? _materialize_json(input_schema) : Dict{String, Any}("type" => "object", "x-jl-schema-status" => "not-declared"),
+                "output_schema" => output_schema isa AbstractDict ? _materialize_json(output_schema) : Dict{String, Any}("type" => "object", "x-jl-schema-status" => "not-declared"),
+                "permissions" => ["operator-approval-required"],
+                "provenance" => Dict{String, Any}(
+                    "source" => "MPF profile declaration",
+                    "family" => String(family_name),
+                    "declared_tool" => _materialize_json(raw_tool),
+                ),
+                "contract_status" => has_io_schema ? "declared-unverified" : "declaration-only-missing-io-schema",
+                "test_receipt" => nothing,
+            ))
+        end
+    end
+    return contracts
+end
+
 function get_llm_boot_prompt(agent_config::AbstractDict, target::AbstractString="generic_llm")
     profiles = get(agent_config, "llm_profiles", nothing)
     profiles isa AbstractDict || return ""

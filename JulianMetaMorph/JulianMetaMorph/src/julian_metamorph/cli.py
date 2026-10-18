@@ -12,7 +12,6 @@ from .forge import SkillForge
 from .profile import JulianProfile
 from .quarry import QuarryStore
 from .scout import HuntResult, JulianMetaMorph
-from .service import create_app
 from .splash_garden import SplashBenchConfig, SplashGardenConfig, render_splash_garden, run_splash_garden_bench
 
 
@@ -221,6 +220,10 @@ def main() -> int:
         return 0
 
     if args.command == "serve":
+        # Keep the local quarry and research CLI usable when the optional HTTP
+        # service's genome adapter is unavailable or misconfigured.
+        from .service import create_app
+
         uvicorn.run(create_app(db_path=args.db), host=args.host, port=args.port)
         return 0
 

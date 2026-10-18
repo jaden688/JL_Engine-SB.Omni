@@ -1,0 +1,25 @@
+{
+  "capsule_version": "jl-agent-capsule/v1",
+  "agent": { "id": "sparkbyte", "name": "SparkByte", "mpf": {
+    "schema_version": "jl-mpf-runtime/v1",
+    "source_schema_version": "repository-profile/unversioned",
+    "profile": {
+      "identity": { "name": "SparkByte" },
+      "llm_profiles": { "generic_llm": { "model": "operator-selected-model" } },
+      "operational_behavioral_traits": { "boundaries": ["Respect operator authorization"] },
+      "core_tools": []
+    },
+    "extensions": {}
+  } },
+  "runtime": { "host": "JLEngine Julia", "runtime_artifact": null, "backend": {
+    "provider": "openrouter", "model": "operator-selected-model", "timeout_seconds": 60
+  } },
+  "tools": [],
+  "state": { "behavior": { "agent_id": "sparkbyte", "cell": 1 }, "memory": { "mode": "HYBRID", "snapshot": null } },
+  "surfaces": [
+    { "protocol": "http", "enabled": false, "auth": "operator-managed", "bind": "127.0.0.1" },
+    { "protocol": "mcp", "enabled": false, "auth": "operator-managed", "bind": "127.0.0.1" },
+    { "protocol": "a2a", "enabled": false, "auth": "operator-managed", "bind": "127.0.0.1" }
+  ],
+  "secrets": [{ "name": "OPENROUTER_API_KEY", "secret_ref": "env:OPENROUTER_API_KEY" }]
+}

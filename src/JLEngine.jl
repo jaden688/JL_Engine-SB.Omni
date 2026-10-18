@@ -5,7 +5,10 @@ haskey(ENV, "JULIA_PYTHONCALL_EXE") || (ENV["JULIA_PYTHONCALL_EXE"] = "python")
 
 include("JLEngine/Types.jl")
 include("JLEngine/Config.jl")
+include("JLEngine/Telemetry.jl")
 include("JLEngine/MPF.jl")
+include("JLEngine/JulianAdapter.jl")
+include("JLEngine/Capsule.jl")
 include("JLEngine/Signals.jl")
 include("JLEngine/Behavior.jl")
 include("JLEngine/Rhythm.jl")
@@ -16,6 +19,7 @@ include("JLEngine/State.jl")
 include("JLEngine/AgentManager.jl")
 include("JLEngine/Backends.jl")
 include("JLEngine/Core.jl")
+include("JLEngine/AgentAPI.jl")
 include("App.jl")
 
 export EngineConfig,
@@ -45,7 +49,38 @@ export EngineConfig,
     load_engine_config,
     load_mpf_registry,
     load_agent_file,
+    load_mpf_agent_profile,
+    migrate_mpf_profile,
+    restore_mpf_source_profile,
+    MPF_RUNTIME_PROFILE_VERSION,
+    mpf_tool_contracts,
+    normalize_julian_results,
+    scout_julian_quarry,
     get_llm_boot_prompt,
+    AGENT_CAPSULE_VERSION,
+    validate_agent_capsule,
+    encode_agent_capsule,
+    decode_agent_capsule,
+    build_agent_capsule,
+    export_agent_capsule,
+    restore_agent_capsule!,
+    JL_TELEMETRY_SCHEMA,
+    JLTelemetryStore,
+    telemetry_event,
+    open_telemetry_store,
+    set_shared_telemetry_store!,
+    append_telemetry_event!,
+    append_shared_telemetry_event!,
+    append_host_telemetry_event!,
+    read_telemetry_events,
+    read_shared_telemetry_events,
+    set_telemetry_sink!,
+    AgentAPIConfig,
+    AgentAPIServer,
+    agent_api_config,
+    start_agent_api!,
+    close_agent_api!,
+    agent_api_port,
     score,
     derive_trigger,
     behavior_intensity,
@@ -103,6 +138,7 @@ export EngineConfig,
     analyze_turn!,
     record_turn!,
     run_turn!,
+    invoke_agent!,
     app_main,
     julia_main,
     runtime_root,

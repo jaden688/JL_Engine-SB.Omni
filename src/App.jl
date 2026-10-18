@@ -422,6 +422,12 @@ function app_main(; host::String=get(ENV, "SPARKBYTE_HOST", DEFAULT_HOST),
     BYTE.init(db, browser_stack.browser_context, root)
     _seed_self_context!(db, root)
     engine = _build_engine(root)
+    telemetry_store = open_telemetry_store(joinpath(state_root(root), "execution_events.jsonl"); install_shared=true)
+    set_telemetry_sink!(engine, event -> append_telemetry_event!(telemetry_store, event))
+    append_shared_telemetry_event!(telemetry_event(
+        "host_session_started"; agent_name=engine.current_agent_name, status="ok",
+    ))
+    BYTE.configure_agent_tool_policies!(engine)
     # 🔌 Wire engine cognitive hooks → live terminal broadcast
     BYTE.install_cognitive_callback!(engine)
     _start_julian_autonomous_loop!(root)

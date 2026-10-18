@@ -2,6 +2,8 @@ using HTTP
 
 const DEFAULT_OPENROUTER_ENDPOINT = "https://openrouter.ai/api/v1/chat/completions"
 const DEFAULT_OPENROUTER_MODEL = "deepseek/deepseek-v4-flash"
+const DEFAULT_OLLAMA_ENDPOINT = "http://127.0.0.1:11434/api/chat"
+const DEFAULT_OLLAMA_MODEL = "qwen3.5:4b"
 
 abstract type AbstractBackend end
 
@@ -10,6 +12,10 @@ struct NoopBackend <: AbstractBackend
 end
 
 struct OpenRouterBackend <: AbstractBackend
+    config::Dict{String, Any}
+end
+
+struct OllamaBackend <: AbstractBackend
     config::Dict{String, Any}
 end
 
@@ -27,6 +33,14 @@ const BACKEND_REGISTRY = Dict{String, Dict{String, Any}}(
         "model" => DEFAULT_OPENROUTER_MODEL,
         "api_key" => nothing,
         "timeout" => 120,
+    )
+    ,"ollama" => Dict{String, Any}(
+        "id" => "ollama",
+        "label" => "Ollama (local)",
+        "provider" => "ollama",
+        "endpoint" => get(ENV, "OLLAMA_ENDPOINT", DEFAULT_OLLAMA_ENDPOINT),
+        "model" => get(ENV, "OLLAMA_MODEL", DEFAULT_OLLAMA_MODEL),
+        "timeout" => 180,
     )
 )
 
@@ -71,8 +85,51 @@ function get_backend(backend_id::Union{Nothing, AbstractString}=nothing; overrid
     provider = String(get(config, "provider", "noop"))
     if provider == "openrouter"
         return OpenRouterBackend(config)
+    elseif provider == "ollama"
+        return OllamaBackend(config)
     end
     return NoopBackend(config)
+end
+
+function generate(backend::OllamaBackend, messages; options=Dict{String, Any}(), timeout=nothing)
+    endpoint = String(get(backend.config, "endpoint", DEFAULT_OLLAMA_ENDPOINT))
+    model = String(get(backend.config, "model", DEFAULT_OLLAMA_MODEL))
+    native_api = !occursin("/v1/", endpoint)
+    payload = Dict{String, Any}("model" => model, "messages" => messages, "stream" => false)
+    if native_api
+        native_options = Dict{String, Any}()
+        haskey(options, "temperature") && (native_options["temperature"] = options["temperature"])
+        haskey(options, "top_p") && (native_options["top_p"] = options["top_p"])
+        haskey(options, "max_tokens") && (native_options["num_predict"] = options["max_tokens"])
+        isempty(native_options) || (payload["options"] = native_options)
+        payload["think"] = false
+    else
+        haskey(options, "temperature") && (payload["temperature"] = options["temperature"])
+        haskey(options, "top_p") && (payload["top_p"] = options["top_p"])
+        haskey(options, "max_tokens") && (payload["max_tokens"] = options["max_tokens"])
+    end
+    headers = ["Content-Type" => "application/json", "Authorization" => "Bearer ollama"]
+    try
+        response = HTTP.post(endpoint, headers, JSON3.write(payload); readtimeout=(timeout === nothing ? get(backend.config, "timeout", 180) : timeout))
+        data = _materialize_json(JSON3.read(String(response.body)))
+        if haskey(data, "error")
+            err = data["error"] isa AbstractDict ? get(data["error"], "message", string(data["error"])) : string(data["error"])
+            return "[ERROR: Ollama returned an error. Details: $(err)]", Dict{String, Any}("error" => err, "provider" => "ollama", "model" => model)
+        end
+        if native_api && haskey(data, "message")
+            text = String(get(data["message"], "content", ""))
+            isempty(strip(text)) && return "[ERROR: Ollama returned an empty response.]", Dict{String, Any}("error" => "empty_response", "provider" => "ollama", "model" => model)
+            return text, Dict{String, Any}("provider" => "ollama", "model" => model, "finish_reason" => get(data, "done_reason", "unknown"))
+        elseif haskey(data, "choices") && !isempty(data["choices"])
+            choice = data["choices"][1]
+            text = String(get(get(choice, "message", Dict{String, Any}()), "content", ""))
+            isempty(strip(text)) && return "[ERROR: Ollama returned an empty response.]", Dict{String, Any}("error" => "empty_response", "provider" => "ollama", "model" => model)
+            return text, Dict{String, Any}("provider" => "ollama", "model" => model, "finish_reason" => get(choice, "finish_reason", "unknown"))
+        end
+        return "[ERROR: Unexpected response format from Ollama.]", Dict{String, Any}("error" => "bad_format", "provider" => "ollama", "model" => model)
+    catch exc
+        return "[ERROR: Could not connect to Ollama.]", Dict{String, Any}("error" => sprint(showerror, exc), "provider" => "ollama", "model" => model)
+    end
 end
 
 get_brain_backend() = get_backend(ACTIVE_BACKENDS["brain"])
