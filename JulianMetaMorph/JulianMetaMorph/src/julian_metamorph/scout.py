@@ -236,26 +236,30 @@ class JulianMetaMorph:
         # Scout the quarry for GitHub code hits
         gh_hits = self.scout_task(task, limit=hit_limit)
 
-        # ── HuggingFace genome: search ────────────────────────────────────────
+        # ── dataset / HuggingFace genome: search ─────────────────────────────
         hf_raw = self.quarry.search_hf(task, limit=max(4, hit_limit // 2))
         hf_hits: list[ScoutHit] = []
         for m in hf_raw:
             jm = m.get("jm_metadata") or {}
+            source = m.get("source") or m.get("dataset") or m.get("id")
+            source_url = m.get("source_url") or m.get("url") or ""
             preview = (
-                f"pipeline={m['pipeline']} library={m['library']} "
-                f"downloads={m['downloads']:,} likes={m['likes']:,} "
-                f"role={m['jm_role']} capability={m['jm_capability']}"
+                f"dataset={m.get('dataset') or m.get('source')} "
+                f"record={m.get('id')} source={source_url or source} "
+                f"tags={m.get('jm_capability') or ''}"
             )
             hf_hits.append(ScoutHit(
-                repo_full_name=m["id"],
-                path=m["url"],
-                language="huggingface",
-                license_spdx=m.get("license", "UNKNOWN"),
+                repo_full_name=str(m.get("dataset") or m.get("source") or m.get("id") or "hf-dataset"),
+                path=str(m.get("url") or source_url or source),
+                language="dataset",
+                license_spdx=str(m.get("license", "UNKNOWN")),
                 allowed=True,
-                score=m.get("score", 0.0),
+                score=float(m.get("score", 0.0)),
                 preview=preview,
-                symbols=tuple(jm.get("input_modalities", [])),
-                why=f"HuggingFace model — {m['jm_role'] or m['pipeline']} — matched task: \"{task}\"",
+                symbols=tuple(jm.get("tags", [])) if isinstance(jm.get("tags", []), list) else tuple(),
+                why=f"Hugging Face dataset record — {m.get('title') or m.get('id')} — matched task: \"{task}\" | source={source}",
+                source=str(source),
+                source_url=str(source_url),
             ))
 
         hits = gh_hits + hf_hits

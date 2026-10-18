@@ -26,7 +26,7 @@ function _find_related_agent(manager::AgentManager, name::String, registry::Dict
         end
     end
 
-    isempty(base_tags) && return
+    isempty(base_tags) && return nothing
 
     for (display_name, profile) in registry
         display_name == name && continue
@@ -37,7 +37,7 @@ function _find_related_agent(manager::AgentManager, name::String, registry::Dict
         candidate = load_agent_file(agent_path)
         candidate isa AbstractDict && return Dict{String, Any}(string(key) => value for (key, value) in pairs(candidate))
     end
-    return
+    return nothing  # No matching related agent found in registry
 end
 
 function apply_supervisor_bias!(manager::AgentManager, bias::Real)

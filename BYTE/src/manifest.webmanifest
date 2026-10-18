@@ -1,7 +1,7 @@
 {
-  "name": "JL_OS // SPARKBYTE",
-  "short_name": "SparkByte",
-  "description": "JL Engine — SparkByte agentic console",
+  "name": "JL_OS // __OPERATOR_NAME__",
+  "short_name": "__OPERATOR_NAME__",
+  "description": "JL Engine — __OPERATOR_DESC__ agentic console",
   "id": "/",
   "start_url": "/",
   "scope": "/",

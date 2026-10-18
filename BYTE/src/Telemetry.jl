@@ -16,7 +16,7 @@ using JSON, Dates
 const _telem_lock    = ReentrantLock()
 const _telem_path    = Ref{String}("")
 const _telem_db      = Ref{Any}(nothing)   # SQLite.DB handle — set by init_telemetry
-const _session_id    = string(round(Int, datetime2unix(now()))) # epoch seconds as session id
+const _session_id    = Ref{String}("") # initialized per runtime boot, not at precompile time
 const _turn_counter  = Ref{Int}(0)
 
 # ── Cognitive broadcast hook ────────────────────────────────────────────────
@@ -36,17 +36,20 @@ function _redact_sensitive_text(value)
     text = replace(text, r"(?i)([?&](?:key|api[_-]?key|x-goog-api-key)=)([^&\s\"']+)" => s"\1[REDACTED]")
     text = replace(text, r"(?i)(Authorization:\s*Bearer\s+)([A-Za-z0-9._-]+)" => s"\1[REDACTED]")
     text = replace(text, r"(?i)(Bearer\s+)([A-Za-z0-9._-]+)" => s"\1[REDACTED]")
+    text = replace(text, r"\b(sk-or-v1-[A-Za-z0-9_-]+)\b" => "sk-or-v1-[REDACTED]")
     text = replace(text, r"\b(csk|sk|xai)-[A-Za-z0-9_-]+\b" => s"\1-[REDACTED]")
     text = replace(text, r"\bAIza[0-9A-Za-z\-_]{20,}\b" => "[REDACTED]")
+    text = replace(text, r"(?i)(\"(?:api[_-]?key|openrouter_api_key|gemini_api_key|openai_api_key|xai_api_key|token|secret)\"\s*:\s*\")([^\"]+)(\")" => s"\1[REDACTED]\3")
     return text
 end
 
 function init_telemetry(project_root::String; db=nothing)
+    _session_id[] = string(round(Int, datetime2unix(now())))
     telem_root = _telemetry_root(project_root)
     _telem_path[] = joinpath(telem_root, "full_telemetry.jsonl")
     _telem_db[]   = db
     log_event("session_start", Dict{String,Any}(
-        "session_id" => _session_id,
+        "session_id" => _session_id[],
         "project_root" => project_root,
         "state_root" => telem_root,
         "julia_version" => string(VERSION),
@@ -66,7 +69,7 @@ function _print_telemetry_console(event::String, data::Dict{String,Any})
             err_str = isempty(err) ? "" : " | ❌ Error: $err"
             println("📊 [TELEMETRY] 📥 API Response | Model: $(get(data, "model", "unknown")) | Status: $(get(data, "status", 0)) | Bytes: $(get(data, "body_len", 0)) | Has Text: $(get(data, "has_text", false)) | Has Tool: $(get(data, "has_tool", false))$err_str")
         elseif event == "tool_call"
-            println("📊 [TELEMETRY] 🔧 Tool Call | Tool: $(get(data, "tool_name", "unknown")) | Args: $(JSON.json(get(data, "args", Dict())))")
+            println("📊 [TELEMETRY] 🔧 Tool Call | Tool: $(get(data, "tool_name", "unknown")) | Args: $(_redact_sensitive_text(JSON.json(get(data, "args", Dict()))))")
         elseif event == "tool_result"
             is_err = get(data, "is_error", false)
             status_symbol = is_err ? "❌ Failed" : "✅ Success"
@@ -85,7 +88,7 @@ function _print_telemetry_console(event::String, data::Dict{String,Any})
         elseif event == "model_thinking"
             println("📊 [TELEMETRY] 💭 Thoughts: ", get(data, "thought_head", ""))
         elseif event in ("model_change", "settings_change", "agent_change")
-            println("📊 [TELEMETRY] ⚙️ Settings Change | Event: $event | Details: $(JSON.json(data))")
+            println("📊 [TELEMETRY] ⚙️ Settings Change | Event: $event | Details: $(_redact_sensitive_text(JSON.json(data)))")
         end
     catch e
     end
@@ -97,30 +100,31 @@ function log_event(event::String, data::Dict{String,Any} = Dict{String,Any}())
     ts = string(now())
     entry = merge(Dict{String,Any}(
         "timestamp"  => ts,
-        "session_id" => _session_id,
+        "session_id" => _session_id[],
         "event"      => event,
     ), data)
     line = JSON.json(entry)
+    clean_line = _redact_sensitive_text(line)
 
-    # ① Always write to JSONL (raw debug log)
+    # ① Always write to JSONL (scrubbed debug log)
     lock(_telem_lock) do
         open(_telem_path[], "a") do f
-            println(f, line)
+            println(f, clean_line)
         end
     end
 
     # ③ Print formatted telemetry summary to console
     _print_telemetry_console(event, data)
-    println("[Telemetry] ", line)
+    println("[Telemetry] ", clean_line)
 
     # ② Dual-write to SQLite telemetry table so SparkByte can query her own history
     if _telem_db[] !== nothing
         try
-            model   = string(get(data, "model", ""))
+            model = string(get(data, "model", ""))
             agent = string(get(data, "agent", ""))
             SQLite.execute(_telem_db[],
                 "INSERT INTO telemetry (timestamp, session_id, event, turn_number, model, agent, data_json) VALUES (?,?,?,?,?,?,?)",
-                (ts, _session_id, event, Int(_turn_counter[]), model, agent, line))
+                (ts, _session_id[], event, Int(_turn_counter[]), model, agent, clean_line))
         catch e
             @warn "Telemetry SQLite write failed" event=event exception=(e, catch_backtrace())
         end

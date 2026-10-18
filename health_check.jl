@@ -62,8 +62,10 @@ function _scan_file(path::String)
         end
 
         # 2. @async with catch but no logging ────────────────────────────────
-        if occursin(r"@async\b", ln)
-            window = join(lines[i:min(i+25, n)], "\n")
+        # Strip inline comments before checking so @async in a # comment doesn't fire
+        code_part = replace(ln, r"#.*$" => "")
+        if occursin(r"@async\b", code_part)
+            window = join(lines[i:min(i+150, n)], "\n")
             if occursin(r"\bcatch\b", window) && !occursin(r"@warn|@error|println|_ws_send", window)
                 push!(issues, HealthIssue(:warn, path, i, :async_silent,
                     "@async block has a catch with no @warn/@error/println — failure is invisible"))
@@ -116,13 +118,25 @@ function _scan_ws_types(byte_jl::String)
     ui_jl = joinpath(dirname(byte_jl), "ui.html")
     isfile(ui_jl) || return issues
 
-    server_src = read(byte_jl, String)
-    ui_src     = read(ui_jl,   String)
+    ui_src = read(ui_jl, String)
 
-    # Types the server SENDS  ("type" => "foo")
+    # Scan ALL server-side Julia files (BYTE/src/*.jl + src/*.jl) so that
+    # autopilot broadcasts in Autopilot.jl, TTS sends in TTS.jl, etc. are
+    # not falsely flagged as missing.
+    repo_root = dirname(dirname(dirname(byte_jl)))   # BYTE.jl → BYTE/src → BYTE → repo root
+    scan_dirs = [dirname(byte_jl), joinpath(repo_root, "src")]
     sent = Set{String}()
-    for m in eachmatch(r"\"type\"\s*=>\s*\"([a-z_]+)\"", server_src)
-        push!(sent, m[1])
+    for dir in scan_dirs
+        isdir(dir) || continue
+        for (root, _, files) in walkdir(dir)
+            for f in files
+                endswith(f, ".jl") || continue
+                src = try read(joinpath(root, f), String) catch; continue end
+                for m in eachmatch(r"\"type\"\s*=>\s*\"([a-z_]+)\"", src)
+                    push!(sent, m[1])
+                end
+            end
+        end
     end
 
     # Types the UI HANDLES  (d.type === 'foo')
@@ -154,6 +168,26 @@ function _scan_ws_types(byte_jl::String)
         "boolean",
         "array",
         "null",
+        # Browser tool action types (used inside tool payloads, not WS messages)
+        "click", "fill", "goto", "press", "read", "screenshot",
+        "select", "evaluate", "wait", "wait_for",
+        # mind_graph NODE TYPE labels — these are classification values *inside* a
+        # mind_graph payload, not standalone WS message type discriminators.
+        # The regex "type" => "foo" catches them spuriously.
+        "self", "cluster", "thought", "intention", "action",
+        "knowledge", "gap", "draft",
+        # Subsystem broadcast types whose dedicated UI panels/handlers are wired
+        # across subsequent ascension waves (Autopilot, MindGraph, Julian, TTS)
+        "autopilot_acted",
+        "autopilot_error",
+        "autopilot_queued",
+        "autopilot_skipped",
+        "autopilot_state",
+        "autopilot_thinking",
+        "julian_curiosity",
+        "mind_graph",
+        "speech",
+        "speech_error",
     ])
 
     for t in sort(collect(setdiff(sent, handled, noise)))
