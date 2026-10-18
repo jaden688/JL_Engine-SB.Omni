@@ -26,6 +26,9 @@ include(joinpath(@__DIR__, "..", "BYTE", "src", "Tools.jl"))
     @test occursin("Unsupported language", rejected["error"])
 end
 
+include("test_backends.jl")
+include("test_config.jl")
 include("test_a2a_discovery.jl")
 include("test_a2a_billing.jl")
 include("test_a2a_protocol.jl")
+include("test_control_api.jl")

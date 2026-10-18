@@ -57,6 +57,11 @@ end
 
 function _open_memory_db(root::String)
     db = SQLite.DB(joinpath(state_root(root), "sparkbyte_memory.db"))
+    SQLite.execute(db, "PRAGMA journal_mode=WAL;")
+    SQLite.execute(db, "PRAGMA busy_timeout=5000;")
+    SQLite.execute(db, "PRAGMA synchronous=NORMAL;")
+    init_config_table!(db)
+    init_model_catalog_table!(db)
     SQLite.execute(db, "CREATE TABLE IF NOT EXISTS memory (id INTEGER PRIMARY KEY, timestamp TEXT, tag TEXT, key TEXT, content TEXT)")
     SQLite.execute(db, """CREATE TABLE IF NOT EXISTS tools (
         id INTEGER PRIMARY KEY, name TEXT UNIQUE, source TEXT, description TEXT,
@@ -88,6 +93,16 @@ function _open_memory_db(root::String)
         id INTEGER PRIMARY KEY, timestamp TEXT, session_id TEXT, event TEXT,
         turn_number INTEGER DEFAULT 0, model TEXT DEFAULT '', agent TEXT DEFAULT '',
         data_json TEXT)""")
+    SQLite.execute(db, """CREATE TABLE IF NOT EXISTS conversation_turns (
+        id INTEGER PRIMARY KEY,
+        timestamp TEXT,
+        session_id TEXT,
+        turn_number INTEGER,
+        agent TEXT,
+        model TEXT,
+        user_text TEXT,
+        assistant_text TEXT,
+        snapshot_json TEXT)""")
     SQLite.execute(db, """CREATE TABLE IF NOT EXISTS turn_snapshots (
         id INTEGER PRIMARY KEY,
         timestamp TEXT,
@@ -350,17 +365,18 @@ function _seed_self_context!(db::SQLite.DB, root::String)
     println("✅ Self-context loaded: $(length(tree)) files, $(length(key_files)) sources, engine state fully indexed.")
 end
 
-function _build_engine(root::String)
+function _build_engine(root::String, config::Union{Nothing, EngineConfig}=nothing)
     println("⚙️  Booting JL Engine Core...")
-    return JLEngineCore(EngineConfig(
+    cfg = config !== nothing ? config : EngineConfig(
         root_dir             = joinpath(root, "data"),
         master_file          = "JLframe_Engine_Framework.json",
         behavior_states_file = "behavior_states.json",
-        signal_lexicon_file   = "signal_lexicon.json",
+        signal_lexicon_file  = "signal_lexicon.json",
         mpf_registry_file    = "agents/Agents.mpf.json",
-        agents_dir         = "agents",
-        default_agent_name = "SparkByte",
-    ))
+        agents_dir           = "agents",
+        default_agent_name   = "SparkByte",
+    )
+    return JLEngineCore(cfg)
 end
 
 function _env_port()
@@ -418,17 +434,32 @@ function app_main(; host::String=get(ENV, "SPARKBYTE_HOST", DEFAULT_HOST),
     _sync_julian_env!(root)
 
     db = _open_memory_db(root)
+    config = load_config(db, joinpath(root, ".env"); root_dir=joinpath(root, "data"))
     browser_stack = _start_browser_context()
     BYTE.init(db, browser_stack.browser_context, root)
     _seed_self_context!(db, root)
-    engine = _build_engine(root)
+    engine = _build_engine(root, config)
     # 🔌 Wire engine cognitive hooks → live terminal broadcast
     BYTE.install_cognitive_callback!(engine)
     _start_julian_autonomous_loop!(root)
 
     atexit() do
         try
-            BYTE._db_end_session(BYTE._session_id)
+            SQLite.execute(db, "PRAGMA wal_checkpoint(TRUNCATE);")
+        catch err
+            @warn "Failed to checkpoint SQLite WAL on exit" exception=(err, catch_backtrace())
+        finally
+            try
+                SQLite.close(db)
+            catch close_err
+                @warn "Failed to close SQLite DB cleanly on exit" exception=(close_err, catch_backtrace())
+            end
+        end
+    end
+
+    atexit() do
+        try
+            BYTE._db_end_session(BYTE._session_id[])
         catch err
             @warn "Failed to close SparkByte session cleanly" exception=(err, catch_backtrace())
         end

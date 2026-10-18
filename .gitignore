@@ -13,10 +13,15 @@ secret.mystic
 #  can contain personal data; the engine regenerates them at boot)
 # ─────────────────────────────────────────────────────────────
 *.db
+*.db-wal
+*.db-shm
 *.bak
 *.bak[0-9]
 *.db.bak*
 *.sqlite
+*.sqlite-wal
+*.sqlite-shm
+.opencode/teamwork.sqlite3*
 *.jsonl
 *.log
 telemetry_logs/
@@ -103,3 +108,13 @@ test/manual/jipple_flux_transformer/
 
 # Multi-GB run scratch (cached hidden states, logit caches)
 tmp/
+
+# ─────────────────────────────────────────────────────────────
+#  Local agent/tooling state, nested clones & editor backups
+#  (excluded at the Omni Ascension teamwork checkpoint)
+# ─────────────────────────────────────────────────────────────
+.opencode/
+.omo/
+*.jetbak
+*.jl.jetbak
+/JL_Engine-SB.Omni/

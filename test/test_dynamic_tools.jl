@@ -127,3 +127,21 @@
 # -- tool_roll_dice | 2026-07-24 02:18:34 | PASS --
 # args:   {}
 # result: {"notation":"1d6","num_dice":1,"num_sides":6,"rolls":[5],"summary":"1d6 → [5] = **5**","total":5}
+# -- tool_read_csv_scope | 2026-10-03 01:19:20 | FAIL --
+# args:   {}
+# result: {"error":"no path provided","ok":false}
+# -- tool_read_csv_scope | 2026-10-03 01:19:59 | PASS --
+# args:   {}
+# result: {"headers":[],"message":"Pass a 'path' arg pointing to a CSV file (e.g. bug bounty scope list).","ok":true,"path":"","preview":[],"row_count":0,"rows":[],"status":"ready"}
+# -- tool_check_date | 2026-10-10 21:35:48 | FAIL --
+# args:   {}
+# result: {"error":"MethodError(Dates.TimeZone, (Dates.DateTime(\"2026-10-10T21:35:48.180\"),), 0x00000000000097f1)","error_type":"MethodError","ok":false}
+# -- tool_check_date | 2026-10-10 21:35:53 | PASS --
+# args:   {}
+# result: {"day":10,"day_of_week":"Saturday","display":"2026-10-10T21:35:53","hour":21,"human":"2026-10-10 21:35:53","iso_date":"2026-10-10","iso_datetime":"2026-10-10T21:35:53","minute":35,"month":10,"ok":true,"second":53,"timezone_offset":"UTC-06:00","unix_timestamp":1.791668153688e9,"year":2026}
+# -- tool_forge_precheck | 2026-10-12 06:20:02 | PASS --
+# args:   {}
+# result: {"issues":["Empty code"],"ok":false,"verdict":"FAIL — nothing to check","warnings":[]}
+# -- tool_forge_precheck | 2026-10-12 06:20:21 | PASS --
+# args:   {}
+# result: {"issues":["Empty code"],"ok":false,"verdict":"FAIL — nothing to check","warnings":[]}
