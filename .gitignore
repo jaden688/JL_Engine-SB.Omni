@@ -103,3 +103,7 @@ test/manual/jipple_flux_transformer/
 
 # Multi-GB run scratch (cached hidden states, logit caches)
 tmp/
+
+# Large local model-training artifacts (checkpoints >100MB; not for git)
+research/modelify/artifacts/
+research/modelify/jl_native_model/artifacts/
