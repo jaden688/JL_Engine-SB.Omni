@@ -174,7 +174,7 @@ function _scan_ws_types(byte_jl::String)
         # mind_graph NODE TYPE labels — these are classification values *inside* a
         # mind_graph payload, not standalone WS message type discriminators.
         # The regex "type" => "foo" catches them spuriously.
-        "self", "cluster", "thought", "intention", "action",
+        "self", "cluster", "thought", "intention", "action", "concept", "goal", "memory", "state",
         "knowledge", "gap", "draft",
         # Subsystem broadcast types whose dedicated UI panels/handlers are wired
         # across subsequent ascension waves (Autopilot, MindGraph, Julian, TTS)

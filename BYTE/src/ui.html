@@ -3,6 +3,7 @@
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@xterm/xterm@5.5.0/css/xterm.css">
 <script src="https://cdn.jsdelivr.net/npm/@xterm/xterm@5.5.0/lib/xterm.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/@xterm/addon-fit@0.10.0/lib/addon-fit.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/three@0.152.2/build/three.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/3d-force-graph@1.73.4/dist/3d-force-graph.min.js"></script>
 <style>
 *{box-sizing:border-box;margin:0;padding:0;}
@@ -444,6 +445,142 @@ body{background:transparent;color:var(--green);font-family:'Consolas','Courier N
   #chat{padding:12px 10px;}
   ::-webkit-scrollbar{width:3px;}
 }
+
+/* WEBULA NATIVE INTEGRATION : ONE UI, ONE LEFT EXPLORER, ONE LIVE ENGINE */
+#main>.webula-sidebar{flex:0 0 auto !important;width:290px;background:linear-gradient(170deg,#091b31,#070e22 67%,#0d0a25);border-right:1px solid rgba(76,192,255,.4);min-width:210px;max-width:500px}
+.webula-sidebar #sidebar-header{padding:12px 9px;font-size:10px;color:#7bacc5;letter-spacing:1px;border-bottom:1px solid #294766}
+.webula-sidebar #sidebar-header strong{color:#78ecfa}
+.webula-sidebar .tree-dir{font-size:11px;color:#c1e0f3;padding:5px 8px;border-radius:5px}
+.webula-sidebar .tree-dir:hover{background:#154c6633}
+.webula-sidebar .tree-dir-children{border-left:1px solid #2a4764;padding-left:8px;margin-left:11px}
+.webula-sidebar .tree-item{font-size:11px;padding:5px 9px 5px 17px;color:#a3b7d1;border-radius:4px}
+.webula-sidebar .tree-item:hover{background:#2f9fbe22;color:#e6fcff}
+.webula-sidebar .tree-item.active{background:#b71fd122;color:#f6c3ff;border-left:2px solid #f571fe;padding-left:15px}
+#webula-source-header{padding:10px;border-bottom:1px solid #2c3f5d;background:#0b1528}
+#webula-folder-label{font-size:11px;font-weight:700;color:#bee8fa;margin-bottom:9px;display:flex;justify-content:space-between}
+#webula-count{font-size:10px;color:#8195b4;font-weight:400}
+#webula-source-actions{display:flex;gap:5px}
+#webula-source-actions button{flex:1;padding:7px 3px;border-radius:5px;border:1px solid #365571;background:#112e42;color:#89daf1;font-size:10px;cursor:pointer}
+#webula-source-actions button:hover{background:#214d62;color:#e4ffff}
+#webula-source-hint{font-size:10px;line-height:1.3;color:#8099b6;margin-top:7px}
+#webula-panel{background:#030814;position:relative}
+#webula-graph-bar{height:44px;flex:none;display:flex;align-items:center;gap:9px;background:linear-gradient(90deg,#0a172a,#17122e);border-bottom:1px solid #2e4261;padding:0 12px}
+#webula-graph-bar strong{font-size:11px;color:#abf4ff;letter-spacing:1px}
+#webula-graph-bar span{font-size:10px;color:#839cb8}
+#webula-graph-bar .wb-spacer{flex:1}
+#webula-graph-bar button{font-size:10px;padding:6px 8px;color:#b4eafb;border:1px solid #345578;border-radius:6px;background:#112438;cursor:pointer}
+#webula-graph-stage{position:absolute;top:44px;bottom:0;left:0;right:0;overflow:hidden}
+#webula-graph-empty{position:absolute;top:48%;left:50%;transform:translate(-50%,-50%);color:#849cb9;font-size:12px;pointer-events:none}
+#webula-graph-inspector{position:absolute;top:59px;right:14px;width:min(270px,40%);padding:12px;max-height:41%;display:flex;flex-direction:column;gap:7px;background:#080f22eb;border:1px solid #304e73;border-radius:9px;pointer-events:none;z-index:3}
+#webula-graph-inspector strong{font-size:11px;color:#bbedf7;word-break:break-word}
+#webula-graph-inspector span{font-size:10px;color:#99b0c6;overflow-wrap:anywhere}
+#webula-selection-preview{white-space:pre-wrap;margin:0;font-size:10px;color:#93b7cb;max-height:160px;overflow:auto;display:none}
+
+
+/* RESIZABLE LAYOUT: Webula Explorer and SparkByte chat */
+#main>.webula-sidebar{min-width:190px;max-width:580px}
+#main>#center{min-width:0}
+#main>#chat-panel{min-width:220px;max-width:72vw;flex:0 0 auto}
+#main>#chat-panel.collapsed{width:40px!important;min-width:40px!important;max-width:40px!important}
+#sidebar-resizer,#chat-resizer{width:10px;min-width:10px;position:relative;z-index:11;touch-action:none;cursor:col-resize;background:rgba(6,13,29,.85);border-left:1px solid rgba(62,143,189,.22);border-right:1px solid rgba(62,143,189,.22);transition:background .15s;user-select:none}
+#sidebar-resizer::after,#chat-resizer::after{content:'';display:block;position:absolute;width:3px;height:42px;left:3px;top:50%;transform:translateY(-50%);border-radius:4px;background:repeating-linear-gradient(180deg,rgba(93,232,250,.65) 0px,rgba(93,232,250,.65) 3px,transparent 3px,transparent 8px)}
+#sidebar-resizer:hover,#chat-resizer:hover,#sidebar-resizer.dragging,#chat-resizer.dragging{background:rgba(24,167,201,.24);border-color:rgba(71,232,243,.68)}
+#sidebar-resizer:focus-visible,#chat-resizer:focus-visible{outline:2px solid #64f3ff;outline-offset:-2px}
+body.panel-resizing,body.panel-resizing *{cursor:col-resize!important;user-select:none!important}
+@media(max-width:767px){#sidebar-resizer,#chat-resizer{display:none}#main>#chat-panel{max-width:100%}}
+
+
+/* WEBULA FULL VIEW V1 */
+#webula-full-btn{flex-shrink:0;font-family:inherit;font-size:10px;letter-spacing:.5px;cursor:pointer;white-space:nowrap;padding:4px 10px;border-radius:4px;color:#8af3ff;background:rgba(32,151,197,.14);border:1px solid rgba(74,214,255,.48)}
+#webula-full-btn:hover,#webula-full-btn[aria-pressed=true]{background:rgba(32,151,197,.29);border-color:#75f4ff;color:#f0ffff;box-shadow:0 0 13px #36bdff24}
+body.webula-fullview #sidebar,body.webula-fullview #sidebar-resizer,body.webula-fullview #chat-resizer,body.webula-fullview #chat-panel,body.webula-fullview #h-resizer,body.webula-fullview #terminal-wrap{display:none!important}
+body.webula-fullview #center{display:flex!important;min-width:0;width:100%;flex:1}
+body.webula-fullview #tab-bar{display:none!important}
+body.webula-fullview #webula-panel{display:flex!important;flex:1;width:100%;min-width:0}
+body.webula-fullview #webula-graph-stage{inset:44px 0 0 0}
+body.webula-fullview #webula-graph-inspector{right:22px;top:68px;max-width:360px}
+#webula-back-btn{background:rgba(16,110,117,.43)!important;color:#b9ffff!important;border-color:#4ddde2!important;font-weight:700;white-space:nowrap}
+@media(max-width:767px){#webula-full-btn{font-size:10px;padding:6px 5px}body.webula-fullview #webula-graph-bar{gap:3px;padding:0 6px}#webula-back-btn{font-size:9px!important;padding:5px 3px!important}}
+
+
+/* WEBULA VISUAL CONTROLS V1 */
+#wb-visuals-toggle{background:#1b3151!important;color:#b7efff!important;border-color:#3f97ac!important;font-weight:700}
+#wb-visuals-toggle[aria-expanded=true]{background:#195574!important;border-color:#6ce7ff!important}
+#wb-visual-panel{display:flex;position:absolute;right:14px;top:53px;z-index:12;width:min(310px,calc(100% - 28px));max-height:calc(100% - 64px);flex-direction:column;gap:8px;overflow:auto;overscroll-behavior:contain;padding:14px;background:rgba(6,12,29,.97);border:1px solid #48a7d0;border-radius:10px;box-shadow:0 15px 45px #000b,0 0 25px #04d9ff24;backdrop-filter:blur(14px);scrollbar-width:thin}
+#wb-visual-panel[hidden]{display:none!important}
+#wb-visual-panel label{display:grid;gap:3px;font-size:11px;color:#b4cce0}
+#wb-visual-panel label output{font-variant-numeric:tabular-nums;justify-self:end;color:#74eaf9;font-weight:700;margin-top:-17px}
+#wb-visual-panel input[type=range]{accent-color:#53d9ea;width:100%;margin:3px 0 4px}
+#wb-visual-panel .wb-visual-check{display:flex;gap:9px;align-items:center;font-size:11px}
+#wb-visual-panel .wb-visual-check input{accent-color:#66e5ef}
+#wb-visual-panel .wb-visual-divider{border-top:1px solid #2f4d6e;padding-top:10px;margin-top:4px;color:#9ff6ff;font-size:10px;letter-spacing:1.3px;font-weight:700}
+#wb-visual-panel .wb-visual-head{display:flex;align-items:center;justify-content:space-between;border-bottom:1px solid #314f6a;padding-bottom:9px;margin-bottom:4px;color:#b8f4fb;font-size:12px}
+#wb-visual-panel button{border:1px solid #2a6682;border-radius:5px;color:#c5f4ff;background:#123144;font-size:10px;padding:7px 10px;cursor:pointer}
+#wb-visual-panel .wb-visual-actions{display:flex;justify-content:space-between;gap:8px;padding-top:6px}
+#wb-visual-panel .wb-visual-note{font-size:10px;color:#819bb3;text-align:center;margin-top:4px}
+#webula-panel:has(#wb-visual-panel:not([hidden])) #webula-graph-inspector{display:none}
+@media(max-width:850px){#wb-visual-panel{right:5px;top:49px;max-height:calc(100% - 55px)}}
+
+
+/* WB ORIGINAL APP VIEW V1: full Webula functionality, no browser tab change */
+#wb-original-top{cursor:pointer;border:1px solid #4e8ea6;background:#15273d;color:#b8ebfc;border-radius:4px;font-size:10px;padding:4px 9px;white-space:nowrap}
+#wb-original-top:hover{border-color:#6cf3f4;color:#fff;background:#17465c}
+#wb-original-app{position:fixed;top:36px;left:0;right:0;bottom:0;z-index:80;background:#050b1b;display:flex;flex-direction:column}
+#wb-original-app[hidden]{display:none}
+#wb-original-head{display:flex;gap:12px;align-items:center;height:42px;padding:5px 13px;border-bottom:1px solid #2e5977;background:linear-gradient(90deg,#0a2030,#171022);color:#d4f8ff}
+#wb-original-head strong{font-size:11px;letter-spacing:1.4px}
+#wb-original-head span{font-size:10px;color:#87aac3;flex:1}
+#wb-original-head button{cursor:pointer;border:1px solid #5090ae;background:#11384a;border-radius:6px;color:#bdf6ff;padding:7px 12px;font-size:11px;font-weight:700}
+#wb-original-frame{flex:1;width:100%;min-height:0;background:#050818;border:0}
+body.wb-original-open #main{visibility:hidden}
+@media(max-width:800px){#wb-original-top{padding:3px;font-size:9px}#wb-original-head span{display:none}#wb-original-head strong{font-size:9px}#wb-original-head button{font-size:9px;padding:6px}}
+
+
+/* BACKEND UI SYNC V1 */
+.backend-live{display:inline-flex;align-items:center;max-width:250px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:10px;font-weight:700;color:#9dd6eb;border:1px solid #2f6774;border-radius:6px;background:rgba(6,30,42,.78);padding:4px 8px;letter-spacing:.2px}
+.backend-live.verified{color:#75fbb6;border-color:#27815f}
+.backend-live.pending{color:#e8c678;border-color:#847045}
+.backend-live.failed{color:#ff9e92;border-color:#b95f5f}
+#model-select.backend-unconfirmed{outline:1px solid #d6a858}
+@media(max-width:950px){.backend-live{max-width:125px;padding:4px 3px;font-size:9px}}
+
+
+/* WEBULA RELATIONSHIP ENGINE V1 */
+#wb-rel-toggle{background:#172c36!important;border-color:#59b4c6!important;color:#a3fbf5!important}
+#wb-rel-panel{position:absolute;top:53px;left:13px;z-index:15;width:min(285px,calc(100% - 28px));max-height:calc(100% - 67px);overflow:auto;display:flex;flex-direction:column;gap:8px;background:#061327f0;border:1px solid #4498a6;border-radius:10px;padding:12px;box-shadow:0 12px 34px #000a;color:#b9d6df;font-size:11px;scrollbar-width:thin}
+#wb-rel-panel[hidden]{display:none}
+#wb-rel-panel header{display:flex;align-items:center;justify-content:space-between;border-bottom:1px solid #224e60;padding-bottom:8px}
+#wb-rel-panel header strong{color:#7cedf1;font-size:11px;letter-spacing:1px}
+#wb-rel-panel p{font-size:10px;color:#8ca7bb;line-height:1.45}
+#wb-rel-panel label{display:flex;align-items:center;gap:8px;cursor:pointer}
+#wb-rel-panel input{accent-color:#4fefd8}
+#wb-rel-panel button,.wb-relation-actions button{border:1px solid #347a91;border-radius:5px;background:#123449;color:#acefff;padding:6px 7px;cursor:pointer;font:inherit}
+#wb-rel-panel button:hover,.wb-relation-actions button:hover{background:#205678}
+#wb-rel-selected{font-size:10px;color:#ffe18f;border-top:1px solid #2b455e;margin-top:3px;padding-top:8px;overflow-wrap:anywhere}
+.wb-relation-actions{display:flex;flex-wrap:wrap;gap:5px}
+.wb-relation-actions select{border:1px solid #316888;border-radius:5px;background:#111f35;color:#bef5fc;font-size:10px;min-width:85px;flex:1}
+.wb-relation-actions button{font-size:10px}
+.wb-relation-actions button[hidden]{display:none}
+#webula-panel #webula-graph-inspector{pointer-events:auto;max-height:55%}
+
+
+/* WEBULA FLOATING GRAPH + COLLAPSIBLE INSPECTOR + TRACE PULSE */
+#webula-graph-inspector[hidden]{display:none!important}
+#webula-graph-bar{overflow-x:auto;scrollbar-width:thin;white-space:nowrap}
+#webula-graph-bar button{flex:none}
+#wb-pulse-btn[aria-pressed=true]{background:#163d44!important;color:#82ffd3!important;border-color:#57e4be!important;box-shadow:0 0 14px #3ff1c431}
+#wb-trace-info{position:absolute;bottom:12px;left:50%;transform:translateX(-50%);z-index:5;
+ max-width:90%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;pointer-events:none;
+ border-radius:18px;padding:6px 15px;background:#081b30df;border:1px solid #31617a;
+ color:#ade7fa;font-size:10px;text-align:center;box-shadow:0 3px 15px #0006}
+.wb-inspector-header{display:flex;align-items:center;justify-content:space-between;gap:8px;
+ padding-bottom:7px;border-bottom:1px solid #294d63;color:#98d6e9;font-size:10px;font-weight:bold}
+#wb-inspector-close{border:1px solid #3d778b;background:#142a41;color:#c9f3ff;border-radius:5px;
+ cursor:pointer;font-size:9px;padding:4px 7px}
+#webula-panel #webula-graph-inspector{overflow:auto}
+@media(max-width:850px){#webula-graph-bar{gap:5px;padding:0 7px}#webula-graph-bar button{font-size:9px;padding:5px 6px}
+ #wb-trace-info{max-width:80%;font-size:9px}}
+
 </style></head><body>
 <canvas id="bg-canvas"></canvas>
 
@@ -457,7 +594,7 @@ body{background:transparent;color:var(--green);font-family:'Consolas','Courier N
   <span class="tb-label">Model</span>
   <select id="model-select">
     <optgroup label="── OpenRouter ──">
-      <option value="anthropic/claude-sonnet-4.6" selected>Claude Sonnet 4.6</option>
+      <option value="anthropic/claude-sonnet-4.6">Claude Sonnet 4.6</option>
       <option value="anthropic/claude-opus-4.8">Claude Opus 4.8</option>
       <option value="anthropic/claude-haiku-4.5">Claude Haiku 4.5</option>
       <option value="openai/gpt-4o">GPT-4o</option>
@@ -490,6 +627,7 @@ body{background:transparent;color:var(--green);font-family:'Consolas','Courier N
       <option value="ollama:phi4">🔧 Phi 4</option>
     </optgroup>
   </select>
+  <span id="backend-live" class="backend-live" role="status" aria-live="polite" title="Current server-side backend, not just a browser selection">⟳ Checking backend…</span>
   <input type="text" id="custom-model-input" placeholder="e.g. deepseek/deepseek-chat..." style="display:none; background:rgba(0,0,0,0.5); color:var(--pink); border:1px solid var(--glass-border); border-radius:3px; padding:2px 6px; font-family:inherit; font-size:11px; outline:none; backdrop-filter:blur(8px); width:180px; margin-left:6px;" title="Press Enter to apply" />
   <div class="tb-sep"></div>
   <span id="gear-val">LITE_REASONING</span>
@@ -499,6 +637,8 @@ body{background:transparent;color:var(--green);font-family:'Consolas','Courier N
   <div class="tb-sep"></div>
   <span style="cursor:pointer;font-size:14px;color:var(--dim);transition:0.15s;" onclick="openSettings()" title="Settings (Ctrl+,)">⚙</span>
   <span style="cursor:pointer;font-size:12px;color:var(--dim);transition:0.15s;letter-spacing:1px;" onclick="openHistory()" title="Session History">◷ HISTORY</span>
+  <button id="wb-original-top" type="button" onclick="webulaOpenOriginal()" title="Open full original Webula application within this window">✧ WEBULA APP</button>
+  <button id="webula-full-btn" type="button" onclick="toggleWebulaFullView()" title="Expand Webula graph to fill SparkByte's workspace (Alt+W)" aria-pressed="false">🕸 WEBULA FULL</button>
   <button id="focus-btn" onclick="toggleFocusMode()" title="Focus mode — chat only" style="background:rgba(0,200,255,0.1);border:1px solid rgba(0,200,255,0.3);color:#00c8ff;border-radius:3px;padding:1px 7px;font-family:inherit;font-size:10px;cursor:pointer;letter-spacing:1px;transition:0.15s;" onmouseover="this.style.background='rgba(0,200,255,0.22)'" onmouseout="this.style.background='rgba(0,200,255,0.1)'">◈ FOCUS</button>
   <button id="relaunch-btn" onclick="relaunchServer()" title="Relaunch server (reconnects automatically)" style="background:rgba(255,80,0,0.15);border:1px solid rgba(255,80,0,0.35);color:#ff6030;border-radius:3px;padding:1px 7px;font-family:inherit;font-size:10px;cursor:pointer;letter-spacing:1px;transition:0.15s;" onmouseover="this.style.background='rgba(255,80,0,0.28)'" onmouseout="this.style.background='rgba(255,80,0,0.15)'">↺ RELAUNCH</button>
   <button id="terminal-toggle-btn" onclick="toggleTerminalMaximize()" title="Toggle full center-panel terminal console" style="background:rgba(0,255,153,0.1);border:1px solid rgba(0,255,153,0.3);color:var(--green);border-radius:3px;padding:1px 7px;font-family:inherit;font-size:10px;cursor:pointer;letter-spacing:1px;transition:0.15s;" onmouseover="this.style.background='rgba(0,255,153,0.22)'" onmouseout="this.style.background='rgba(0,255,153,0.1)'">🖵 CONSOLE</button>
@@ -506,17 +646,34 @@ body{background:transparent;color:var(--green);font-family:'Consolas','Courier N
 </div>
 
 <!-- MAIN -->
+<section id="wb-original-app" aria-label="Original Webula application" hidden>
+  <header id="wb-original-head">
+    <strong>✧ WEBULA / ORIGINAL WORKSPACE</strong>
+    <span>Complete Webula functionality · Opened inside SparkByte Omni</span>
+    <button onclick="webulaCloseOriginal()">↩ BACK TO SPARKBYTE</button>
+  </header>
+  <iframe id="wb-original-frame" title="Original Webula code explorer" loading="lazy" referrerpolicy="strict-origin-when-cross-origin" allow="clipboard-read; clipboard-write; fullscreen"></iframe>
+</section>
 <div id="main">
   <!-- SIDEBAR -->
-  <div id="sidebar" class="view-pane hidden">
+  <div id="sidebar" class="view-pane hidden webula-sidebar">
     <div id="sidebar-header">
-      <span>EXPLORER</span>
+      <span><strong>◈ WEBULA</strong> / EXPLORER</span>
       <span class="sb-actions">
         <button class="sb-btn" onclick="promptNewFile()" title="New File">+</button>
         <button class="sb-btn" onclick="promptNewDir()" title="New Folder">📁</button>
         <button class="sb-btn" onclick="toggleSearch()" title="Search">🔍</button>
         <button class="sb-btn" onclick="loadFileTree()" title="Refresh">↻</button>
       </span>
+    </div>
+    <div id="webula-source-header">
+       <div id="webula-folder-label">⚡ JL ENGINE SOURCE <span id="webula-count"></span></div>
+       <div id="webula-source-actions">
+          <button id="webula-engine-btn" onclick="webulaUseEngine()">ENGINE FILES</button>
+          <button id="webula-mount-btn" onclick="webulaMount()">＋ MOUNT FOLDER</button>
+       </div>
+       <div id="webula-source-hint">JL source tree. Files open in the SparkByte editor.</div>
+       <input id="webula-folder-picker" type="file" webkitdirectory multiple style="display:none" onchange="webulaFolderPicked(event)">
     </div>
     <div id="search-bar">
       <input type="text" id="search-input" placeholder="Search in files..." autocomplete="off">
@@ -558,6 +715,88 @@ body{background:transparent;color:var(--green);font-family:'Consolas','Courier N
         <button id="forge-push-btn" onclick="forgePush()">⚡ Push to Engine</button>
         <span id="forge-push-status">Complete the stream before pushing.</span>
         <button id="forge-clear-btn" onclick="forgeClear()">Clear</button>
+      </div>
+    </div>
+
+    <!-- Webula file graph connected to native SparkByte Explorer -->
+    <div id="webula-panel" class="view-pane">
+      <div id="webula-graph-bar">
+        <strong>⬡ WEBULA / CODE NEXUS</strong>
+        <span id="webula-graph-stats">Waiting for file tree</span>
+        <span class="wb-spacer"></span>
+        <button onclick="webulaFit()">◎ FIT</button>
+        <button onclick="webulaReheat()">↻ REHEAT</button>
+        <button onclick="webulaRequestRelations()" title="Rescan source imports, includes, and package dependencies">⌁ PARSE</button>
+        <button id="wb-pulse-btn" onclick="webulaTogglePulse()" aria-pressed="false" title="Animate trace pulses through visible graph relationships">◎ TRACE PULSE</button>
+        <button id="wb-inspect-toggle" onclick="webulaToggleInspector()" aria-expanded="false">▣ INSPECTOR</button>
+        <button id="wb-hide-all" onclick="webulaCloseAllPanels()" title="Minimize all Webula overlays">− PANELS</button>
+        <button id="wb-rel-toggle" onclick="webulaToggleRelations()" aria-expanded="false">⛓ RELATIONS</button>
+        <button id="wb-visuals-toggle" onclick="webulaToggleVisuals()" aria-expanded="false">✦ VISUALS</button>
+        <button onclick="webulaOpenOriginal()" title="Full original Webula tools, including dependency analysis">⊞ ORIGINAL WEBULA</button>
+        <button id="webula-back-btn" onclick="toggleWebulaFullView(false)" style="display:none">↩ BACK TO SPARKBYTE</button>
+        <button onclick="activateMindTab()">🧠 COGNITIVE</button>
+      </div>
+      <div id="webula-graph-stage"></div>
+      <div id="wb-trace-info" role="status" aria-live="polite">Floating nodes · select relationship filters to reveal lines</div>
+      <aside id="wb-rel-panel" hidden>
+        <header><strong>⛓ RELATIONSHIPS</strong><button onclick="webulaToggleRelations(false)">×</button></header>
+        <p id="wb-rel-stats">Waiting for dependency scan…</p>
+        <p>Show graph link types:</p>
+        <label><input type="checkbox" onchange="webulaToggleKind('tree',this.checked)"> Folder hierarchy</label>
+        <label><input type="checkbox" onchange="webulaToggleKind('include',this.checked)"> Includes (Julia)</label>
+        <label><input type="checkbox" onchange="webulaToggleKind('import',this.checked)"> Imports / local dependencies</label>
+        <label><input type="checkbox" onchange="webulaToggleKind('external',this.checked)"> External imports</label>
+        <label><input type="checkbox" onchange="webulaToggleKind('package',this.checked)"> Package manifests</label>
+        <label><input type="checkbox" onchange="webulaToggleKind('binds',this.checked)"> Manual bindings</label>
+        <label><input type="checkbox" onchange="webulaToggleKind('feeds',this.checked)"> Feeds relationships</label>
+        <label><input type="checkbox" onchange="webulaToggleKind('related',this.checked)"> Related nodes</label>
+        <label><input type="checkbox" onchange="webulaToggleKind('calls',this.checked)"> Manual call links</label>
+        <p>Click a node to inspect it. Double-click or use Open to edit.</p>
+        <button onclick="webulaRequestRelations()">↻ Reparse source</button>
+      </aside>
+      <aside id="wb-visual-panel" aria-label="Webula scene controls" hidden>
+        <div class="wb-visual-head"><strong>✦ WEBULA / ENVIRONMENT</strong><button onclick="webulaToggleVisuals(false)" title="Close visual controls">×</button></div>
+        <label>Node glow <output id="wb-v-nodeGlow"></output><input id="wb-glow" type="range" min="0" max="2.5" step="0.05" data-wb-setting="nodeGlow"></label>
+        <label>Node size <output id="wb-v-nodeSize"></output><input type="range" min="0.5" max="12" step="0.5" data-wb-setting="nodeSize"></label>
+        <label>Link opacity <output id="wb-v-linkOpacity"></output><input type="range" min="0.05" max="1" step="0.05" data-wb-setting="linkOpacity"></label>
+        <label>Link width <output id="wb-v-linkWidth"></output><input type="range" min="0.2" max="3" step="0.1" data-wb-setting="linkWidth"></label>
+        <label>Graph depth <output id="wb-v-maxDepth"></output><input type="range" min="0" max="50" step="1" data-wb-setting="maxDepth" title="0 = all directories, no depth limit"></label>
+        <label>Charge strength <output id="wb-v-charge"></output><input type="range" min="-400" max="-5" step="5" data-wb-setting="charge"></label>
+        <div class="wb-visual-divider">✧ COSMIC STARFIELD</div>
+        <label class="wb-visual-check"><input type="checkbox" data-wb-setting="starfieldEnabled"> Enable stars</label>
+        <label>Star count <output id="wb-v-starCount"></output><input type="range" min="0" max="12000" step="200" data-wb-setting="starCount"></label>
+        <label>Star spread <output id="wb-v-starSpread"></output><input type="range" min="600" max="6000" step="100" data-wb-setting="starSpread"></label>
+        <label>Star opacity <output id="wb-v-starOpacity"></output><input type="range" min="0.05" max="1" step="0.05" data-wb-setting="starOpacity"></label>
+        <label>Star size <output id="wb-v-starSize"></output><input type="range" min="0.2" max="3" step="0.05" data-wb-setting="starSize"></label>
+        <div class="wb-visual-divider">◈ MOTION</div>
+        <label class="wb-visual-check"><input type="checkbox" data-wb-setting="autoRotate"> Auto rotate</label>
+        <label>Rotation speed <output id="wb-v-rotate"></output><input type="range" min="0" max="2" step="0.05" data-wb-setting="rotate"></label>
+        <label class="wb-visual-check"><input type="checkbox" data-wb-setting="showLabels"> Node tooltips</label>
+        <label class="wb-visual-check"><input type="checkbox" data-wb-setting="linkParticles"> Link particles</label>
+        <div class="wb-visual-actions"><button onclick="webulaResetVisuals()">↺ Restore defaults</button><button onclick="webulaToggleVisuals(false)">Done ✓</button></div>
+        <div class="wb-visual-note">Changes apply live and are saved in this browser.</div>
+      </aside>
+      <div id="webula-graph-empty">Loading source graph…</div>
+      <div id="webula-graph-inspector" hidden>
+        <div class="wb-inspector-header"><span>NODE / RELATION INSPECTOR</span>
+          <button id="wb-inspector-close" onclick="webulaToggleInspector(false)" title="Minimize Inspector">− MINIMIZE</button>
+        </div>
+        <strong id="webula-selection">JL ENGINE CODEBASE</strong>
+        <span id="webula-selection-meta">Select a file node to open its source in SparkByte.</span>
+        <pre id="webula-selection-preview"></pre>
+        <div id="wb-rel-selected">Click any node to inspect its relationships.</div>
+        <div class="wb-relation-actions">
+          <button id="wb-open-selected" hidden onclick="webulaOpenSelectedFile()">↗ OPEN FILE</button>
+          <select id="wb-link-kind" title="Relationship type">
+            <option value="binds">binds to</option>
+            <option value="feeds">feeds</option>
+            <option value="related">related to</option>
+            <option value="calls">calls (manual)</option>
+            <option value="manual_dep">depends on</option>
+          </select>
+          <button onclick="webulaBeginBind()">◈ PIN & BIND</button>
+          <button id="wb-link-delete" hidden onclick="webulaRemoveSelectedLink()">✕ REMOVE LINK</button>
+        </div>
       </div>
     </div>
 
@@ -739,7 +978,7 @@ body{background:transparent;color:var(--green);font-family:'Consolas','Courier N
       <div class="sm-tab" id="stab-providers" onclick="switchSettingsTab('providers')">🔑 Providers</div>
       <div class="sm-tab" id="stab-sampling" onclick="switchSettingsTab('sampling')">🎚 Sampling</div>
       <div class="sm-tab" id="stab-agents" onclick="switchSettingsTab('agents')">👥 Agents</div>
-      <div class="sm-tab" id="stab-personas" onclick="switchSettingsTab('personas')">🎭 Personas</div>
+      <div class="sm-tab" id="stab-agent-states" onclick="switchSettingsTab('agent-states')">🧠 Agent States</div>
       <div class="sm-tab" id="stab-chat" onclick="switchSettingsTab('chat')">💬 Chat</div>
       <div class="sm-tab" id="stab-appearance" onclick="switchSettingsTab('appearance')">✦ Appearance</div>
       <div class="sm-tab" id="stab-workspaces" onclick="switchSettingsTab('workspaces')">📁 Workspaces</div>
@@ -761,35 +1000,35 @@ body{background:transparent;color:var(--green);font-family:'Consolas','Courier N
           <select id="cfg-current-model"></select>
           <button type="button" id="btn-refresh-catalog" class="sm-btn" onclick="ModelCatalogManager.fetchCatalog(true)" title="Query live catalog">↻ Refresh</button>
         </div>
-        <div class="sm-hint">Main reasoning and conversational model for active agent turns.</div>
+        <div class="sm-hint">Live chat model. Press Save Settings, then verify the top-bar backend badge. Selected does not mean the provider has responded.</div>
       </div>
       <div class="sm-section">
         <label>Brain Model (Cognitive Planning)</label>
         <div class="sm-row">
           <select id="cfg-brain-model"></select>
         </div>
-        <div class="sm-hint">Used for cognitive loop, mission planning, and high-level reasoning.</div>
+        <div class="sm-hint">Stored planning preference only. The current chat loop does NOT route separate calls to this model yet.</div>
       </div>
       <div class="sm-section">
         <label>Tool Model (Function Calling &amp; Forge)</label>
         <div class="sm-row">
           <select id="cfg-tool-model"></select>
         </div>
-        <div class="sm-hint">Dedicated model for schema extraction and tool execution.</div>
+        <div class="sm-hint">Stored tool-model preference only. Current chat tool calls use the active primary model.</div>
       </div>
       <div class="sm-section">
         <label>Reviewer Model (Verification)</label>
         <div class="sm-row">
           <select id="cfg-reviewer-model"></select>
         </div>
-        <div class="sm-hint">Independent model for multi-agent output verification.</div>
+        <div class="sm-hint">Stored reviewer preference only. Automatic separate reviewer calls are not wired into this chat loop yet.</div>
       </div>
       <div class="sm-section">
         <label>Fallback Models (Comma-separated)</label>
         <div class="sm-row">
           <input type="text" id="cfg-fallback-models" placeholder="anthropic/claude-3.7-sonnet, openai/gpt-4o, meta-llama/llama-3.3-70b-instruct">
         </div>
-        <div class="sm-hint">Chain targets invoked in sequence when circuit breaker trips.</div>
+        <div class="sm-hint">Saved fallback preferences; automatic model failover has not been verified in this chat path.</div>
       </div>
       <div class="sm-section">
         <label>Reasoning Effort</label>
@@ -815,9 +1054,9 @@ body{background:transparent;color:var(--green);font-family:'Consolas','Courier N
     <!-- 2. PROVIDERS & CREDENTIALS -->
     <div class="sm-panel" id="spanel-providers">
       <div class="sm-section">
-        <label>Active Provider</label>
+        <label>Effective chat provider (server-controlled)</label>
         <div class="sm-row">
-          <select id="cfg-active-provider">
+          <select id="cfg-active-provider" disabled title="Read-only live routing. Choose an OpenRouter model or ollama:<model> in the primary model selector.">
             <option value="openrouter" selected>OpenRouter (Multi-model gateway)</option>
             <option value="ollama">Ollama (Local host)</option>
             <option value="gemini">Google Gemini (Direct)</option>
@@ -825,6 +1064,9 @@ body{background:transparent;color:var(--green);font-family:'Consolas','Courier N
             <option value="custom">Custom HTTP</option>
             <option value="noop">No-op Stub</option>
           </select>
+        </div>
+        <div class="sm-hint">Only OpenRouter and Ollama are wired to this chat backend. Gemini/OpenAI model IDs can work through OpenRouter, not through separate direct routes. Provider is determined by the active model ID, not this field.</div>
+        <div class="sm-row">
           <button type="button" id="btn-test-provider" class="sm-btn" onclick="testProviderConnection()">⚡ Test</button>
         </div>
         <div id="provider-test-result" style="margin-top:6px;font-size:11px;"></div>
@@ -990,8 +1232,8 @@ body{background:transparent;color:var(--green);font-family:'Consolas','Courier N
       </div>
     </div>
 
-    <!-- 5. PERSONAS & COGNITIVE LATTICE -->
-    <div class="sm-panel" id="spanel-personas">
+    <!-- 5. AGENT STATES & COGNITIVE LATTICE -->
+    <div class="sm-panel" id="spanel-agent-states">
       <div class="sm-section">
         <label>MPF Registry File</label>
         <div class="sm-row">
@@ -1568,6 +1810,81 @@ function normalizeModelId(model){
   return MODEL_ALIASES[model] || model;
 }
 
+
+/* Backend state is server-owned, not browser-owned. A selected option is not
+   proof of a successful API response. This badge distinguishes both. */
+let _backendConfirmed=null;
+function ensureModelValue(sel,model){
+ if(!sel||!model)return;
+ if(!Array.from(sel.options).some(opt=>opt.value===model)){
+  const opt=document.createElement('option');
+  opt.value=model;opt.textContent=model+' (Selected server model)';
+  const custom=sel.querySelector('option[value="custom"]');
+  if(custom&&custom.parentNode)custom.parentNode.insertBefore(opt,custom);
+  else sel.appendChild(opt);
+ }
+ sel.value=model;
+}
+function syncBackendState(data){
+ if(!data||!data.model)return;
+ _backendConfirmed={...data};
+ const m=String(data.model);
+ for(const id of ['model-select','cfg-current-model','settings-model']){
+  ensureModelValue($(id),m);
+ }
+ const live=$('backend-live');
+ if(live){
+  const provider=data.provider==='ollama'?'Ollama / Local':'OpenRouter';
+  const last=data.last_response_model||'none yet';
+  const status=data.last_request_status||'not_requested';
+  const lastResponse=data.last_response_status==='confirmed'
+    ?' · Last reply: '+last
+    :' · No verified reply yet';
+  live.textContent=(status==='sent'?'⟳ Sending':'● Active')+' via '+provider;
+  live.title='SELECTED: '+m+'\\nROUTE: '+provider+
+    '\\nLAST REQUEST: '+(data.last_request_model||'none')+
+    '\\nSTATUS: '+status+'\\nLAST VERIFIED REPLY: '+last;
+  live.classList.toggle('verified',data.last_response_status==='confirmed' && last===m);
+  live.classList.toggle('pending',status==='sent');
+  live.classList.toggle('failed',status==='failed');
+  const reported=data.last_reported_model||'not disclosed by provider';
+  live.title+='\\nPROVIDER-REPORTED MODEL: '+reported;
+  const mismatch=data.last_reported_model && data.last_response_status==='confirmed' &&
+                 data.last_response_model===m && data.last_reported_model!==m;
+  if(mismatch){
+    live.textContent='⚠ Provider reported different model';
+    live.classList.add('failed');
+  }
+    live.dataset.model=m;
+  live.dataset.provider=provider;
+  live.dataset.lastResponse=last;
+  if(!mismatch && data.last_response_status==='confirmed' && data.last_request_status==='responded'){
+    live.textContent='✓ '+provider+' · responded';
+  }
+  // User can inspect the precise last-response model by hovering.
+ }
+ const top=$('model-select');
+ if(top)top.classList.remove('backend-unconfirmed');
+ const p=$('cfg-active-provider');
+ if(p){ensureModelValue(p,data.provider);p.title='Effective chat route is selected by the active model. Direct provider setting alone does not reroute requests.';}
+ localStorage.setItem('sb_model',m);
+}
+function requestBackendSelection(model){
+ model=normalizeModelId(String(model||'').trim());
+ if(!model || model==='custom')return;
+ const live=$('backend-live');
+ if(live){live.textContent='⟳ Switching backend…';live.classList.add('pending');}
+ $('model-select').classList.add('backend-unconfirmed');
+ send({type:'model_change',model});
+}
+function backendRejected(data){
+ const model=data.model||_backendConfirmed?.model;
+ if(_backendConfirmed)syncBackendState(_backendConfirmed);
+ termPrint('✕ Model selection rejected: '+String(data.text||'unknown error'),'error');
+ if($('backend-live')){$('backend-live').classList.add('failed');$('backend-live').title=String(data.text||'Model change rejected');}
+ if(model)ensureModelValue($('model-select'),model);
+}
+
 /* ====== WEBSOCKET ====== */
 let _isGenerating = false;
 function _setGenerating(v){
@@ -1583,16 +1900,20 @@ function abortGeneration(){
 function connect(){
   ws=new WebSocket((location.protocol==='https:'?'wss://':'ws://')+location.host+'/ws');
   ws.onopen=()=>{sbStatus.textContent='● Connected';sbStatus.style.color='var(--green)';loadAgents();
-    // Boot priority: restore the user's last-chosen model (custom takes precedence
-    // over any hardcoded server default). Re-applies it to the engine on connect.
-    const savedModel=normalizeModelId(localStorage.getItem('sb_model'));
-    if(savedModel){handleCustomModelApply(savedModel);}
+    // Never push a stale localStorage selection over the server on reconnect.
+    send({type:'backend_get'});
   };
   ws.onclose=()=>{sbStatus.textContent='● Disconnected';sbStatus.style.color='#f44';_setGenerating(false);setTimeout(connect,1500);};
   ws.onmessage=e=>{
     const d=JSON.parse(e.data);
     tracePrint(d);
-    if(d.type==='ui_update'){
+    if(d.type==='backend_state'){
+      syncBackendState(d);
+    }
+    else if(d.type==='backend_error'){
+      backendRejected(d);
+    }
+    else if(d.type==='ui_update'){
       gearVal.textContent=d.gear;
       modeVal.textContent=d.modes.join(' · ');
       termPrint('◈ Engine state: gait=' + d.gear + ' | modes=' + d.modes.join(' · '), 'info');
@@ -1675,11 +1996,20 @@ function connect(){
         }
       }
     }
-    else if(d.type==='builder_tree'){renderTree(d.files);}
+    else if(d.type==='builder_tree'){webulaReceiveTree(d.files,d.file_sizes);if(webulaSource==='engine')renderTree(d.files);}
+    else if(d.type==='builder_dependencies'){webulaReceiveDependencies(d);}
+    else if(d.type==='webula_manual_links'){webulaReceiveManual(d);}
+    else if(d.type==='webula_links_error'){termPrint('Webula binding error: '+d.text,'error');}
     else if(d.type==='builder_file'){onFileLoaded(d.content);}
     else if(d.type==='builder_output'){termPrint(d.output,'info');}
     else if(d.type==='terminal_output'){termPrint(d.output);}
-    else if(d.type==='agents_list'){populateAgents(d.agents);}
+    else if(d.type==='agents_list'){populateAgents(d.agents);setTimeout(loadFileTree,400);}
+    else if(d.type==='agent_changed'){
+      agentSelect.value=d.agent;
+      const detail='Agent initialized: '+String(d.agent||'unknown')+' ('+Number(d.json_bytes||0)+' JSON bytes)';
+      appendChat('<div class="tool">✓ '+escHtml(detail)+'</div>');
+      termPrint('✓ '+detail+' loaded from '+String(d.file||''),'success');
+    }
     else if(d.type==='search_results'){showSearchResults(d.results,d.query);}
     else if(d.type==='settings_all_status'){
       const MAP={
@@ -1927,12 +2257,669 @@ function toggleEngineMode(){
   }
 }
 
+/* WEBULA RELATIONSHIP ENGINE V1: dependency graph and persistent user bindings */
+let webulaDependencyLinks=[];
+let webulaExternalNodes=[];
+let webulaDependencyMap={};
+let webulaManualLinks=[];
+let webulaDependencyStats={};
+let webulaSelectedNode=null;
+let webulaSelectedLink=null;
+let webulaPendingBindSource=null;
+const webulaKindColors={tree:[74,121,166],include:[255,166,80],import:[77,234,180],
+  external:[150,113,240],package:[242,112,186],
+  binds:[254,209,85],feeds:[255,98,110],related:[103,199,250],
+  calls:[226,153,255],manual_dep:[247,147,87]};
+// All links are indexed, but default viewport begins as floating unconnected nodes.
+// Existing filters and relationship renderers remain unchanged when toggled on.
+const webulaKinds={tree:false,include:false,import:false,external:false,package:false,
+  binds:false,feeds:false,related:false,calls:false,manual_dep:false};
+function webulaLinkColor(edge){
+ const rgba=webulaKindColors[edge.kind]||webulaKindColors.tree;
+ const opacity=Math.min(1,Math.max(.03,webulaVisual.linkOpacity*(edge.kind==='tree'?.65:1.8)));
+ return 'rgba('+rgba[0]+','+rgba[1]+','+rgba[2]+','+opacity+')';
+}
+function webulaLinkWidth(edge){
+ return Math.max(.25,webulaVisual.linkWidth*(edge.kind==='tree'?.8:2.1));
+}
+function webulaLinkLabel(edge){
+ const src=typeof edge.source==='object'?edge.source.id:edge.source;
+ const dst=typeof edge.target==='object'?edge.target.id:edge.target;
+ return (edge.kind||'link')+': '+src+' → '+dst+(edge.spec?' ('+edge.spec+')':'');
+}
+function webulaToggleRelations(force){
+ const p=$('wb-rel-panel');
+ p.hidden=typeof force==='boolean'?!force:!p.hidden;
+ $('wb-rel-toggle').setAttribute('aria-expanded',String(!p.hidden));
+}
+function webulaToggleKind(kind,yes){
+ if(!Object.prototype.hasOwnProperty.call(webulaKinds,kind))return;
+   webulaKinds[kind]=yes;
+ webulaTraceCancel();
+ webulaGraphSignature='';
+ webulaRender(true);
+}
+function webulaRequestRelations(){
+ if(webulaSource!=='engine')return;
+ const info=$('wb-rel-stats');
+ if(info)info.textContent='Scanning project imports and includes…';
+ // Restore saved links FIRST, before the heavier dependency scan.
+ send({type:'builder_cmd',cmd:'webula_load_links'});
+ send({type:'builder_cmd',cmd:'parse_dependencies'});
+}
+function webulaReceiveDependencies(data){
+ if(!data||!Array.isArray(data.links))return;
+ webulaDependencyLinks=data.links;
+ webulaExternalNodes=Array.isArray(data.external_nodes)?data.external_nodes:[];
+ webulaDependencyMap=data.dependency_map||{};
+ webulaDependencyStats=data.stats||{};
+ const st=webulaDependencyStats;
+ const info=$('wb-rel-stats');
+   if(info)info.textContent=(st.files_parsed||0)+' code/manifest files parsed · '+(st.internal||0)+
+   ' internal links · '+(st.external_packages||0)+' external packages · '+
+   (st.total_links||0)+' total relations detected';
+ webulaGraphSignature='';
+ webulaRender(true);
+}
+function webulaReceiveManual(data){
+ webulaManualLinks=Array.isArray(data.links)?data.links.filter(x=>x&&x.source&&x.target&&x.kind):[];
+ webulaGraphSignature='';
+ webulaRender(true);
+}
+function webulaMergeRelationships(nodes,treeLinks){
+ if(webulaSource!=='engine')return {nodes,links:treeLinks};
+ const ids=new Set(nodes.map(x=>x.id));
+ const usedExternalIds=new Set(webulaDependencyLinks.filter(e=>webulaKinds[e.kind] &&
+   typeof e.target==='string' && e.target.startsWith('ext:')).map(e=>e.target));
+ for(const n of webulaExternalNodes){
+   if(!usedExternalIds.has(n.id))continue;
+   if(!ids.has(n.id)){
+     ids.add(n.id);
+     nodes.push({...n, val:3});
+   }
+ }
+ const links=treeLinks.filter(x=>webulaKinds.tree);
+ const extras=[...webulaDependencyLinks,...webulaManualLinks];
+ for(const x of extras){
+   if(!webulaKinds[x.kind])continue;
+   if(!ids.has(x.source)||!ids.has(x.target))continue;
+   links.push({...x});
+ }
+ return {nodes,links};
+}
+function webulaSelectNode(node,event){
+ webulaSelectedNode=node;
+ webulaSelectedLink=null;
+ $('wb-link-delete').hidden=true;
+ $('wb-open-selected').hidden=node.type!=='code'&&node.type!=='file'&&node.type!=='config'&&node.type!=='doc';
+ $('wb-rel-selected').textContent=node.path||node.id;
+ const info=webulaDependencyMap[node.path];
+ const detail=info?('Imports: '+(info.internal||[]).length+' internal, '+
+    (info.external||[]).length+' external, '+(info.unresolved||[]).length+' unresolved') :
+    (node.type==='external'?'External dependency':'Select Bind to create a relationship');
+ webulaShowDetail(node.name,webulaNodeTooltip(node)+' · '+detail);
+ if(webulaPendingBindSource){
+   if(node.id!==webulaPendingBindSource){
+      const kind=$('wb-link-kind').value;
+      const data={source:webulaPendingBindSource,target:node.id,kind};
+      if(!webulaManualLinks.some(x=>x.source===data.source&&x.target===data.target&&x.kind===kind)){
+        webulaManualLinks.push(data);
+        webulaSaveBindings();
+      }
+      webulaPendingBindSource=null;
+      $('wb-rel-selected').textContent='Linked: '+data.source+' → '+data.target;
+   }else{
+      $('wb-rel-selected').textContent='Pick a different target node';
+   }
+   return;
+ }
+   // Inspect on single click; open file on double click or with the button.
+ if(webulaPulseArmed)webulaTraceFrom(node);
+ if(event&&event.detail>=2)webulaOpenSelectedFile();
+}
+function webulaOpenSelectedFile(){
+ if(!webulaSelectedNode || !webulaSelectedNode.id.startsWith('file:'))return;
+ webulaOpenFile(webulaSelectedNode.path);
+}
+function webulaBeginBind(){
+ if(!webulaSelectedNode){
+   $('wb-rel-selected').textContent='Select a source node in the graph first';
+   return;
+ }
+ webulaPendingBindSource=webulaSelectedNode.id;
+ $('wb-rel-selected').textContent='Source pinned: '+webulaSelectedNode.name+' · click a target node';
+}
+function webulaSaveBindings(){
+ if(webulaSource!=='engine')return;
+ send({type:'builder_cmd',cmd:'webula_save_links',links:webulaManualLinks});
+ webulaGraphSignature='';
+ webulaRender(true);
+}
+function webulaInspectLink(link){
+ webulaSelectedLink=link;
+ webulaSelectedNode=null;
+ $('wb-open-selected').hidden=true;
+ $('wb-rel-selected').textContent=webulaLinkLabel(link);
+ const src=typeof link.source==='object'?link.source.id:link.source;
+ const dst=typeof link.target==='object'?link.target.id:link.target;
+ webulaShowDetail('RELATIONSHIP: '+String(link.kind).toUpperCase(),src+' → '+dst+
+   (link.spec?' · declared as '+link.spec:''));
+ if(webulaPulseArmed)webulaTraceFrom({id:src});
+ $('wb-link-delete').hidden=!['binds','feeds','related','calls','manual_dep'].includes(link.kind);
+}
+function webulaRemoveSelectedLink(){
+ const selected=webulaSelectedLink;
+ if(!selected)return;
+ const src=typeof selected.source==='object'?selected.source.id:selected.source;
+ const dst=typeof selected.target==='object'?selected.target.id:selected.target;
+ const length=webulaManualLinks.length;
+ webulaManualLinks=webulaManualLinks.filter(x=>!(x.source===src&&x.target===dst&&x.kind===selected.kind));
+ if(webulaManualLinks.length!==length){
+   webulaSelectedLink=null;
+   $('wb-link-delete').hidden=true;
+   webulaSaveBindings();
+   webulaShowDetail('Link removed','Manual relationship deleted and saved');
+ }
+}
+
+/* WEBULA FLOATING GRAPH, PANEL CONTROLS AND TRACE PULSE V2 */
+let webulaInspectorDismissed=false;
+let webulaPulseArmed=false;
+let webulaPulseRun=0;
+let webulaPulseTimers=[];
+let webulaLastTrace={start:null,nodes:0,edges:0,levels:0};
+function webulaToggleInspector(force){
+ const p=$('webula-graph-inspector');
+ const visible=typeof force==='boolean'?force:p.hidden;
+ p.hidden=!visible;
+ webulaInspectorDismissed=!visible;
+ const button=$('wb-inspect-toggle');
+ if(button)button.setAttribute('aria-expanded',String(visible));
+ return visible;
+}
+function webulaCloseAllPanels(){
+ webulaToggleVisuals(false);
+ webulaToggleRelations(false);
+ webulaToggleInspector(false);
+}
+function webulaTraceMessage(msg){
+ const el=$('wb-trace-info');
+ if(el){el.textContent=msg;el.title=msg;}
+}
+function webulaTraceCancel(){
+ webulaPulseRun++;
+ for(const handle of webulaPulseTimers)clearTimeout(handle);
+ webulaPulseTimers=[];
+}
+function webulaTogglePulse(force){
+ webulaPulseArmed=typeof force==='boolean'?force:!webulaPulseArmed;
+ const b=$('wb-pulse-btn');
+ if(b){
+  b.setAttribute('aria-pressed',String(webulaPulseArmed));
+  b.textContent=webulaPulseArmed?'◉ PULSE ON':'◎ TRACE PULSE';
+ }
+ if(!webulaPulseArmed){
+  webulaTraceCancel();
+  webulaTraceMessage('Pulse off · choose relation filters to show connections');
+ }else{
+  webulaTraceMessage('Pulse on · select a node to trace its visible relationships');
+  if(webulaSelectedNode)webulaTraceFrom(webulaSelectedNode);
+ }
+}
+function webulaTraceFrom(start){
+ if(!webulaPulseArmed || !webulaGraph || !start)return;
+ const graph=webulaGraph.graphData();
+ const lines=graph.links||[];
+ if(!lines.length){
+  webulaTraceMessage('All links hidden · check a relationship type to trace');
+  return;
+ }
+ webulaTraceCancel();
+ const run=webulaPulseRun;
+ // BFS across EVERY connected node and EVERY visible relation.
+ // No arbitrary depth or edge limit: only filtered-out edges are excluded.
+ const adj=new Map();
+ const idOf=node=>typeof node==='object'?node?.id:node;
+ for(const edge of lines){
+  const a=idOf(edge.source),b=idOf(edge.target);
+  if(!a||!b)continue;
+  if(!adj.has(a))adj.set(a,[]);
+  if(!adj.has(b))adj.set(b,[]);
+  adj.get(a).push({to:b,edge});
+  adj.get(b).push({to:a,edge});
+ }
+ const source=idOf(start);
+ const queue=[{node:source,level:0}];
+ const visited=new Set([source]),visitedEdges=new Set();
+ const waves=[];
+ for(let q=0;q<queue.length;q++){
+  const {node,level}=queue[q];
+  for(const {to,edge} of adj.get(node)||[]){
+   if(!visitedEdges.has(edge)){
+    visitedEdges.add(edge);
+    if(!waves[level])waves[level]=[];
+    waves[level].push(edge);
+   }
+   if(!visited.has(to)){
+    visited.add(to);
+    queue.push({node:to,level:level+1});
+   }
+  }
+ }
+ webulaLastTrace={start:source,nodes:visited.size,edges:visitedEdges.size,levels:waves.length};
+ webulaTraceMessage('Tracing '+visited.size+' nodes / '+visitedEdges.size+' visible links · '+waves.length+' hops');
+ // Emit a true Three.js particle down each selected graph edge in waves.
+ // Edges are kept visually unchanged. Only transient highlights are emitted.
+ webulaGraph.linkDirectionalParticleColor(edge=>{
+  const rgb=webulaKindColors[edge.kind]||webulaKindColors.tree;
+  return '#'+rgb.map(v=>Number(v).toString(16).padStart(2,'0')).join('');
+ });
+ webulaGraph.linkDirectionalParticleWidth(2.8);
+ webulaGraph.linkDirectionalParticleSpeed(.016);
+ waves.forEach((edges,index)=>{
+  const h=setTimeout(()=>{
+   if(run!==webulaPulseRun || !webulaGraph)return;
+   for(const edge of edges){
+    try{webulaGraph.emitParticle(edge);}
+    catch(err){console.warn('Webula trace pulse:',err);break;}
+   }
+  },index*200);
+  webulaPulseTimers.push(h);
+ });
+}
+
+/* Webula Explorer controller: shared native JL tree and browser-mounted folder graph. */
+let webulaSource='engine';
+let webulaFiles=[];
+let webulaFileSizes=new Map(); // File path -> actual byte size
+let webulaMounted=new Map();
+let webulaMountName='';
+let webulaGraph=null;
+let webulaGraphSignature='';
+let webulaCurrentGraph={nodes:[],links:[]};
+const webulaColors={folder:'#55d4ec',code:'#57ebc6',config:'#efae72',doc:'#aa8bfa',image:'#ed68c5',external:'#aa7dfb',file:'#93aed8'};
+function webulaReceiveTree(files,fileSizes={}){
+  webulaFiles=Array.isArray(files)?files.filter(x=>typeof x==='string'):[];
+  // A size of 0 is meaningful; missing and inaccessible sizes stay unknown.
+  webulaFileSizes=new Map(Object.entries(fileSizes||{}).filter(([path,bytes])=>
+    Number.isFinite(bytes)&&bytes>=0));
+  if(webulaSource==='engine'){
+    webulaRefreshLabel();
+    webulaRender(true);
+    // Analyze live project code whenever the file tree is updated.
+    setTimeout(webulaRequestRelations,150);
+  }
+}
+function webulaRefreshLabel(){
+  const isEngine=webulaSource==='engine';
+  const files=isEngine?webulaFiles:Array.from(webulaMounted.keys());
+  $('webula-folder-label').firstChild.textContent=isEngine?'⚡ JL ENGINE SOURCE ':'📁 '+webulaMountName+' ';
+  $('webula-count').textContent=files.length+' files';
+  $('webula-source-hint').textContent=isEngine?'Live SparkByte engine files. Click to open in native editor.':'Browser mounted folder (read-only). Select a node to preview it.';
+  $('webula-engine-btn').style.borderColor=isEngine?'#61e9f5':'#365571';
+  $('webula-mount-btn').style.borderColor=isEngine?'#365571':'#61e9f5';
+  for(const b of $('sidebar-header').querySelectorAll('.sb-actions button')){
+    if(b.title==='New File'||b.title==='New Folder'){b.disabled=!isEngine;b.style.opacity=isEngine?'1':'.3';}
+  }
+}
+function webulaUseEngine(){
+  webulaSource='engine';
+  webulaRefreshLabel();
+  renderTree(webulaFiles);
+  webulaRender(true);
+}
+function webulaMount(){
+  const picker=$('webula-folder-picker');
+  picker.value='';
+  picker.click();
+}
+function webulaFolderPicked(e){
+  const files=Array.from(e.target.files||[]);
+  if(!files.length)return;
+  webulaMounted.clear();
+  files.forEach(f=>{if(f.webkitRelativePath)webulaMounted.set(f.webkitRelativePath.replace(/\\/g,'/'),f);});
+  if(!webulaMounted.size)return;
+  webulaMountName=webulaMounted.keys().next().value.split('/')[0];
+  webulaSource='local';
+  webulaRefreshLabel();
+  renderTree(Array.from(webulaMounted.keys()));
+  // Disable the SparkByte delete/rename context menu for browser-mounted files.
+  document.querySelectorAll('#sidebar .tree-item,#sidebar .tree-dir').forEach(el=>{
+    el.oncontextmenu=ev=>ev.preventDefault();
+  });
+  switchCenterTab('webula');
+  webulaRender(true);
+}
+function webulaShowDetail(name,meta,preview){
+  if(!webulaInspectorDismissed)webulaToggleInspector(true);
+  $('webula-selection').textContent=name;
+  $('webula-selection-meta').textContent=meta;
+  const p=$('webula-selection-preview');
+  p.textContent=(preview||'').slice(0,2000);
+  p.style.display=preview?'block':'none';
+}
+async function webulaOpenFile(path){
+  if(webulaSource==='engine'){openFile(path);return;}
+  const f=webulaMounted.get(path);
+  if(!f)return;
+  switchCenterTab('webula');
+  if(f.size>512000){webulaShowDetail(f.name,'Local read-only file exceeds the 512 KB preview limit');return;}
+  if(!/\.(jl|py|ts|tsx|js|jsx|md|json|toml|txt|html|css|yml|yaml|svg|sh|ps1|sql|java|rs|go)$/i.test(f.name)){
+    webulaShowDetail(f.name,'Local read-only file · binary preview unavailable');return;
+  }
+  try{webulaShowDetail(f.name,path+' · browser-mounted · read only',await f.text());}
+  catch(error){webulaShowDetail(f.name,'Preview error: '+String(error).slice(0,140));}
+}
+// WEBULA FILE SIZE SCALING V1
+// Logarithmic scaling lets a 1KB source and a 10MB asset both remain visible,
+// without the larger node hiding its neighbors.
+function webulaNodeFileSize(path){
+  if(webulaSource==='engine')return webulaFileSizes.get(path);
+  return webulaMounted.get(path)?.size;
+}
+function webulaFormatFileSize(bytes){
+  if(!Number.isFinite(bytes)||bytes<0)return 'Size unavailable';
+  if(bytes<1024)return bytes+' B';
+  const units=['KB','MB','GB','TB'];
+  let size=bytes,unit=-1;
+  do{size/=1024;unit++;}while(size>=1024&&unit<units.length-1);
+  return (size<10?size.toFixed(1):Math.round(size))+' '+units[unit];
+}
+function webulaNodeTooltip(node){
+  const size=Number.isFinite(node.sizeBytes)
+    ?' · '+webulaFormatFileSize(node.sizeBytes):'';
+  return (node.path||node.name)+size;
+}
+function webulaType(path,isFolder){
+  if(isFolder)return 'folder';
+  if(/\.(json|toml|yaml|yml|ini|env)$/i.test(path))return 'config';
+  if(/\.(md|txt|rst)$/i.test(path))return 'doc';
+  if(/\.(png|jpg|jpeg|gif|webp|svg)$/i.test(path))return 'image';
+  if(/\.(jl|py|ts|tsx|js|jsx|rs|go|java|sh|ps1|sql|c|cpp)$/i.test(path))return 'code';
+  return 'file';
+}
+function webulaBuildGraph(files){
+  const root=webulaSource==='engine'?'JL Engine':webulaMountName;
+  const nodes=new Map();
+  const links=[];
+  nodes.set('dir:',{id:'dir:',name:root,type:'folder',val:16,path:''});
+  const validSizes=files.map(webulaNodeFileSize).filter(x=>Number.isFinite(x)&&x>=0);
+  const maxBytes=validSizes.length?Math.max(...validSizes):0;
+  // WEBULA COMPLETE GRAPH 20261018: iterate every file, no arbitrary 400 cap.
+  for(const filepath of files){
+    const parts=filepath.split('/').filter(Boolean);
+    for(let i=0;i<parts.length && (webulaVisual.maxDepth===0||i<webulaVisual.maxDepth);i++){
+      const path=parts.slice(0,i+1).join('/');
+      const last=i===parts.length-1;
+      const id=(last?'file:':'dir:')+path;
+      if(nodes.has(id))continue;
+      const parent=i===0?'':parts.slice(0,i).join('/');
+      const type=webulaType(path,!last);
+      if(last){
+        const sizeBytes=webulaNodeFileSize(path);
+        const measured=Number.isFinite(sizeBytes)&&sizeBytes>=0;
+        const sizeScale=measured&&maxBytes>0
+          ?Math.min(1,Math.log1p(sizeBytes)/Math.log1p(maxBytes)):0;
+        // val remains useful for graph library mechanics; visible mesh uses sizeScale.
+        nodes.set(id,{id,name:parts[i],path,type,val:2+sizeScale*16,
+          sizeBytes:measured?sizeBytes:null,sizeScale,hasFileSize:measured});
+      }else{
+        nodes.set(id,{id,name:parts[i],path,type,val:8});
+      }
+      links.push({source:'dir:'+parent,target:id,kind:'tree'});
+    }
+  }
+  return webulaMergeRelationships(Array.from(nodes.values()),links);
+}
+
+// Open the real Webula application in full-screen workspace mode.
+// The native integrated file graph remains available when this portal is closed.
+// Cross-origin Webula state is kept alive while hidden, but its data is not
+// silently synced to the JL Engine project. Mount/select folders there separately.
+let _wbOriginalLoaded=false;
+function webulaOpenOriginal(){
+ const area=$('wb-original-app'),frame=$('wb-original-frame');
+ if(!area||!frame)return;
+ if(!_wbOriginalLoaded){
+   frame.src='https://www.webulacode.com/';
+   _wbOriginalLoaded=true;
+ }
+ area.hidden=false;
+ document.body.classList.add('wb-original-open');
+ $('wb-original-top').setAttribute('aria-pressed','true');
+}
+function webulaCloseOriginal(){
+ const area=$('wb-original-app');
+ if(area)area.hidden=true;
+ document.body.classList.remove('wb-original-open');
+ $('wb-original-top').setAttribute('aria-pressed','false');
+ if(_currentCenterTab==='webula')requestAnimationFrame(webulaRender);
+}
+document.addEventListener('keydown',e=>{
+ if(e.key==='Escape' && document.body.classList.contains('wb-original-open')){
+   webulaCloseOriginal();
+ }
+});
+
+/* WEBULA VISUAL CONTROLS V1: native SparkByte graph restoration */
+const webulaVisualDefaults=Object.freeze({
+  nodeGlow:.72,nodeSize:4,linkOpacity:.32,linkWidth:.6,maxDepth:0,charge:-90,
+  starfieldEnabled:true,starCount:2000,starSpread:1500,starOpacity:.62,
+  starSize:.8,autoRotate:true,rotate:.25,showLabels:true,linkParticles:false
+});
+let webulaVisual={...webulaVisualDefaults};
+try{
+ const saved=JSON.parse(localStorage.getItem('sb_webula_visuals_v1')||'null');
+ if(saved&&typeof saved==='object'){
+  for(const k of Object.keys(webulaVisualDefaults)){
+   const v=saved[k],expected=webulaVisualDefaults[k];
+   if(typeof v===typeof expected && (typeof v==='boolean'||Number.isFinite(v)))webulaVisual[k]=v;
+  }
+ }
+}catch(err){console.warn('Webula settings reset:',err);}
+let webulaStarCloud=null,webulaGlowTexture=null;
+function webulaToggleVisuals(force){
+ const panel=$('wb-visual-panel');
+ const open=typeof force==='boolean'?force:panel.hidden;
+ panel.hidden=!open;
+ $('wb-visuals-toggle').setAttribute('aria-expanded',String(open));
+ if(open)webulaSyncVisualControls();
+}
+function webulaResetVisuals(){webulaVisual={...webulaVisualDefaults};webulaVisualChanged('reset');}
+function webulaSyncVisualControls(){
+ document.querySelectorAll('#wb-visual-panel [data-wb-setting]').forEach(el=>{
+  const k=el.dataset.wbSetting;
+  if(el.type==='checkbox')el.checked=Boolean(webulaVisual[k]);
+  else el.value=String(webulaVisual[k]);
+  const output=$('wb-v-'+k);
+  if(output)output.textContent=k==='maxDepth'&&webulaVisual[k]===0?'ALL':
+    (Number.isInteger(webulaVisual[k])?String(webulaVisual[k]):Number(webulaVisual[k]).toFixed(2));
+ });
+}
+function webulaVisualChanged(key){
+ localStorage.setItem('sb_webula_visuals_v1',JSON.stringify(webulaVisual));
+ webulaSyncVisualControls();
+ if(key==='maxDepth'||key==='reset'){
+  webulaGraphSignature='';
+  webulaRender(true);
+ }
+ webulaApplyVisuals(key);
+}
+document.querySelectorAll('#wb-visual-panel [data-wb-setting]').forEach(el=>{
+ const k=el.dataset.wbSetting;
+ el.addEventListener('input',()=>{
+  webulaVisual[k]=el.type==='checkbox'?el.checked:Number(el.value);
+  webulaVisualChanged(k);
+ });
+});
+function webulaGlowMap(){
+ if(webulaGlowTexture||typeof THREE==='undefined')return webulaGlowTexture;
+ const canvas=document.createElement('canvas');canvas.width=128;canvas.height=128;
+ const ctx=canvas.getContext('2d');
+ const gradient=ctx.createRadialGradient(64,64,0,64,64,64);
+ gradient.addColorStop(0,'rgba(255,255,255,.95)');
+ gradient.addColorStop(.15,'rgba(255,255,255,.65)');
+ gradient.addColorStop(.5,'rgba(255,255,255,.18)');
+ gradient.addColorStop(1,'rgba(255,255,255,0)');
+ ctx.fillStyle=gradient;ctx.fillRect(0,0,128,128);
+ webulaGlowTexture=new THREE.CanvasTexture(canvas);
+ return webulaGlowTexture;
+}
+function webulaNodeObject(node){
+ const color=webulaColors[node.type]||webulaColors.file;
+ const radius=Math.max(1,webulaVisual.nodeSize)*
+   (node.hasFileSize ? (.45+1.65*node.sizeScale) :
+    node.type==='folder' ? 1 : Math.max(.55,Math.min(1.4,(node.val||4)/8)));
+ const group=new THREE.Group();
+ const core=new THREE.Mesh(
+   new THREE.SphereGeometry(radius,12,10),
+   new THREE.MeshPhongMaterial({color,emissive:color,emissiveIntensity:.45,shininess:85})
+ );
+ group.add(core);
+ if(webulaVisual.nodeGlow>0.02){
+   const mat=new THREE.SpriteMaterial({
+     map:webulaGlowMap(),color,transparent:true,opacity:Math.min(.9,webulaVisual.nodeGlow*.42),
+     blending:THREE.AdditiveBlending,depthWrite:false
+   });
+   const glow=new THREE.Sprite(mat);
+   const extent=radius*(2.1+webulaVisual.nodeGlow*1.3);
+   glow.scale.set(extent,extent,1);
+   group.add(glow);
+ }
+ return group;
+}
+function webulaRefreshStars(key){
+ if(!webulaGraph||typeof THREE==='undefined')return;
+ const scene=webulaGraph.scene();
+ if(!webulaVisual.starfieldEnabled || webulaVisual.starCount<=0){
+   if(webulaStarCloud){
+     scene.remove(webulaStarCloud);
+     webulaStarCloud.geometry.dispose();webulaStarCloud.material.dispose();
+     webulaStarCloud=null;
+   }
+   return;
+ }
+ const recreate=!webulaStarCloud||['starCount','starSpread','reset'].includes(key);
+ if(recreate){
+   if(webulaStarCloud){
+     scene.remove(webulaStarCloud);
+     webulaStarCloud.geometry.dispose();webulaStarCloud.material.dispose();
+   }
+   const count=Math.min(12000,Math.max(0,Math.floor(webulaVisual.starCount)));
+   const values=new Float32Array(count*3);
+   for(let i=0;i<count;i++){
+     values[i*3]=(Math.random()-.5)*webulaVisual.starSpread;
+     values[i*3+1]=(Math.random()-.5)*webulaVisual.starSpread;
+     values[i*3+2]=(Math.random()-.5)*webulaVisual.starSpread;
+   }
+   const geo=new THREE.BufferGeometry();
+   geo.setAttribute('position',new THREE.BufferAttribute(values,3));
+   webulaStarCloud=new THREE.Points(geo,
+     new THREE.PointsMaterial({color:'#bbdcff',size:webulaVisual.starSize,
+       sizeAttenuation:true,opacity:webulaVisual.starOpacity,transparent:true,depthWrite:false}));
+   webulaStarCloud.name='webula-starry-night';
+   webulaStarCloud.frustumCulled=false;
+   scene.add(webulaStarCloud);
+ }else{
+   webulaStarCloud.material.opacity=webulaVisual.starOpacity;
+   webulaStarCloud.material.size=webulaVisual.starSize;
+   webulaStarCloud.material.needsUpdate=true;
+ }
+}
+function webulaApplyVisuals(key){
+ if(!webulaGraph)return;
+ if(typeof THREE!=='undefined'){
+   if(['reset','nodeGlow','nodeSize','init'].includes(key)){
+     webulaGraph.nodeThreeObject(n=>webulaNodeObject(n));
+     webulaGraph.nodeThreeObjectExtend(false);
+   }
+   if(['reset','starCount','starSpread','starOpacity','starSize','starfieldEnabled','init'].includes(key))
+     webulaRefreshStars(key);
+ }
+ if(['reset','linkOpacity','linkWidth','init'].includes(key)){
+   webulaGraph.linkColor(webulaLinkColor);
+   webulaGraph.linkWidth(webulaLinkWidth);
+ }
+ if(['reset','showLabels','init'].includes(key))
+   webulaGraph.nodeLabel(n=>webulaVisual.showLabels?webulaNodeTooltip(n):'');
+ if(['reset','linkParticles','init'].includes(key)){
+   webulaGraph.linkDirectionalParticles(webulaVisual.linkParticles?2:0);
+   webulaGraph.linkDirectionalParticleWidth(webulaPulseArmed?2.8:1);
+   webulaGraph.linkDirectionalParticleSpeed(webulaPulseArmed?.016:.004);
+ }
+ if(['reset','autoRotate','rotate','init'].includes(key)){
+   webulaGraph.controls().autoRotate=webulaVisual.autoRotate;
+   webulaGraph.controls().autoRotateSpeed=webulaVisual.rotate;
+ }
+ if(['reset','charge','init'].includes(key)){
+   const charge=webulaGraph.d3Force('charge');
+   if(charge&&typeof charge.strength==='function')charge.strength(webulaVisual.charge);
+   webulaGraph.d3ReheatSimulation();
+ }
+}
+
+function webulaRender(force=false){
+  const el=$('webula-graph-stage');
+  if(!el)return;
+  const files=webulaSource==='engine'?webulaFiles:Array.from(webulaMounted.keys());
+  const sig=webulaSource+'-'+files.length+'-'+(files[0]||'')+'-'+(files[files.length-1]||'');
+  if(sig!==webulaGraphSignature||force){
+    webulaCurrentGraph=webulaBuildGraph(files);
+    webulaGraphSignature=sig;
+    const graphFileCount=webulaCurrentGraph.nodes.filter(n=>n.id.startsWith('file:')).length;
+    const allDependencyCount=webulaDependencyLinks.length;
+    const shownDeps=webulaCurrentGraph.links.filter(e=>e.kind!=='tree' &&
+      !['binds','feeds','related','calls','manual_dep'].includes(e.kind)).length;
+    const manualShown=webulaCurrentGraph.links.filter(e=>['binds','feeds','related','calls','manual_dep'].includes(e.kind)).length;
+    const countEl=$('webula-graph-stats');
+    countEl.textContent=graphFileCount+'/'+files.length+' files · '+
+      shownDeps+'/'+allDependencyCount+' parsed links · '+manualShown+' bindings · '+
+      webulaCurrentGraph.nodes.length+' nodes · '+webulaCurrentGraph.links.length+' total links';
+    countEl.title='All indexed file nodes are shown unless you explicitly reduce Graph Depth. Dependency filters can hide relationship types. Every hidden relationship appears in the parsed-vs-shown count.';
+    countEl.style.color=graphFileCount===files.length&&shownDeps===allDependencyCount?'#91f1bd':'#e4cb77';
+    $('webula-graph-empty').style.display=files.length?'none':'block';
+  }
+  if(_currentCenterTab!=='webula')return;
+  if(typeof ForceGraph3D!=='function'){
+    $('webula-graph-empty').textContent='3D graph library did not load, but the file tree is usable.';
+    $('webula-graph-empty').style.display='block';return;
+  }
+  try{
+    if(!webulaGraph){
+      webulaGraph=ForceGraph3D()(el)
+        .backgroundColor('#030814')
+        .nodeLabel(webulaNodeTooltip)
+        .nodeColor(n=>webulaColors[n.type]||webulaColors.file)
+        .nodeRelSize(4).linkWidth(webulaLinkWidth)
+        .linkColor(webulaLinkColor)
+        .linkLabel(webulaLinkLabel)
+        .onNodeClick((n,event)=>webulaSelectNode(n,event))
+        .onNodeRightClick(n=>{webulaSelectNode(n);webulaOpenSelectedFile();})
+        .onLinkClick(webulaInspectLink);
+    }
+    if(el.clientWidth&&el.clientHeight){
+      webulaGraph.width(el.clientWidth).height(el.clientHeight);
+      if(!webulaGraph.__wbConfigured){webulaGraph.__wbConfigured=true;webulaApplyVisuals('init');}
+      if(force||webulaGraph.graphData().nodes.length!==webulaCurrentGraph.nodes.length){
+        webulaGraph.graphData(webulaCurrentGraph);
+      }
+    }
+  }catch(e){console.warn('Webula graph:',e);$('webula-graph-empty').textContent='Graph failed, file browser still available.';$('webula-graph-empty').style.display='block';}
+}
+function webulaFit(){if(webulaGraph)webulaGraph.zoomToFit(650,60);}
+function webulaReheat(){if(webulaGraph)webulaGraph.d3ReheatSimulation();}
+window.addEventListener('resize',()=>{
+ if(_currentCenterTab==='webula'&&webulaGraph){
+   const el=$('webula-graph-stage');webulaGraph.width(el.clientWidth).height(el.clientHeight);
+ }
+});
+
 /* ====== FILE TREE ====== */
 function loadFileTree(){send({type:'builder_cmd',cmd:'list_tree'});}
 function loadAgents(){send({type:'builder_cmd',cmd:'list_agents'});}
 
 function renderTree(files){
-  const exts=['.jl','.json','.toml','.py','.md','.txt','.html','.css','.js','.yaml','.yml','.env','.gitignore'];
+  const exts=['.jl','.json','.toml','.py','.md','.txt','.html','.css','.js','.jsx','.ts','.tsx','.vue','.sql','.rs','.go','.sh','.ps1','.bat','.svg','.yaml','.yml','.env','.gitignore'];
   const tree={};
   files.forEach(f=>{
     const parts=f.split('/');
@@ -1960,7 +2947,7 @@ function renderTree(files){
       const icon=f.endsWith('.jl')?'◈':f.endsWith('.json')?'{}':f.endsWith('.py')?'🐍':'·';
       const cls=activeTab>=0&&tabs[activeTab].path===path?'active':'';
       const dirty=tabs.find(t=>t.path===path&&t.dirty)?'dirty':'';
-      html+='<div class="tree-item '+cls+' '+dirty+'" data-path="'+path+'" onclick="openFile(\''+path.replace(/'/g,"\\'")+'\')">'+icon+' '+f+'</div>';
+      html+='<div class="tree-item '+cls+' '+dirty+'" data-path="'+path+'" onclick="webulaOpenFile(\''+path.replace(/'/g,"\\'")+'\')">'+icon+' '+f+'</div>';
     });
     return html;
   }
@@ -2072,10 +3059,13 @@ let _mindActive = false;
 let _mindHasData = false;
 let _missionActive = false;
 let _missionRunning = false;
+let _missionRequestId = 0;
 let _browserActive = false;
 let _termActive = false;
 
 function switchCenterTab(tabName, persist = true) {
+  // Opening a file or another tool automatically restores the normal panels.
+  if(_webulaFullView && tabName !== 'webula')exitWebulaFullView(false);
   _currentCenterTab = tabName;
   if (persist) {
     currentViewState.active_center_tab = tabName;
@@ -2086,6 +3076,7 @@ function switchCenterTab(tabName, persist = true) {
     'editor-wrap',
     'forge-panel',
     'mind-panel',
+    'webula-panel',
     'mission-panel',
     'browser-center',
     'terminal-panel'
@@ -2114,6 +3105,10 @@ function switchCenterTab(tabName, persist = true) {
     forgeTabActive = true;
     const fp = $('forge-panel');
     if (fp) fp.classList.add('active');
+  } else if (tabName === 'webula') {
+    const el = $('webula-panel');
+    if(el)el.classList.add('active');
+    requestAnimationFrame(webulaRender);
   } else if (tabName === 'mind') {
     _mindActive = true;
     const mp = $('mind-panel');
@@ -2141,6 +3136,54 @@ function switchCenterTab(tabName, persist = true) {
 
   renderTabs();
 }
+
+
+/* WEBULA FULL VIEW V1
+   Full workspace mode: no nested iframe, no second browser tab, one-click
+   return to original JL panels. Width preferences remain unchanged. */
+let _webulaFullView=false;
+let _webulaPreviousTab='editor';
+function resizeWebulaGraphFrame(){
+  if(typeof webulaGraph!=='undefined' && webulaGraph){
+    const stage=$('webula-graph-stage');
+    if(stage && stage.clientWidth>0 && stage.clientHeight>0){
+      webulaGraph.width(stage.clientWidth).height(stage.clientHeight);
+    }
+  }
+}
+function exitWebulaFullView(restorePrevious=true){
+  if(!_webulaFullView)return;
+  _webulaFullView=false;
+  document.body.classList.remove('webula-fullview');
+  const btn=$('webula-full-btn');
+  btn.textContent='🕸 WEBULA FULL';
+  btn.setAttribute('aria-pressed','false');
+  $('webula-back-btn').style.display='none';
+  if(restorePrevious) switchCenterTab(_webulaPreviousTab||'editor',false);
+  requestAnimationFrame(resizeWebulaGraphFrame);
+}
+function toggleWebulaFullView(force){
+  const enable=(typeof force==='boolean')?force:!_webulaFullView;
+  if(!enable){exitWebulaFullView(true);return;}
+  if(_webulaFullView)return;
+  if(typeof _focusMode!=='undefined' && _focusMode)toggleFocusMode(false);
+  _webulaPreviousTab=_currentCenterTab==='webula'?'editor':_currentCenterTab;
+  _webulaFullView=true;
+  document.body.classList.add('webula-fullview');
+  const btn=$('webula-full-btn');
+  btn.textContent='↩ SPARKBYTE';
+  btn.setAttribute('aria-pressed','true');
+  $('webula-back-btn').style.display='inline-block';
+  switchCenterTab('webula',false);
+  requestAnimationFrame(()=>{resizeWebulaGraphFrame();setTimeout(resizeWebulaGraphFrame,150);});
+}
+document.addEventListener('keydown',e=>{
+  if((e.altKey&&!e.ctrlKey&&!e.metaKey&&e.key.toLowerCase()==='w')){
+    e.preventDefault();toggleWebulaFullView();
+  } else if(e.key==='Escape' && _webulaFullView){
+    e.preventDefault();exitWebulaFullView(true);
+  }
+});
 
 function activateTab(idx){
   if(activeTab>=0 && tabs[activeTab])tabs[activeTab].content=codeEditor.value;
@@ -2189,7 +3232,8 @@ function renderTabs(){
   const termCls='term-tab'+(_currentCenterTab==='terminal'?' active':'');
   const terminalTab=`<div class="etab ${termCls}" onclick="activateTerminalTab()">⌨ TERMINAL</div>`;
 
-  tabBar.innerHTML=filesTab+fileTabs+forgeTab+mindTab+missionTab+browserTab+terminalTab;
+  const webulaTab = '<div class="etab '+(_currentCenterTab==='webula'?'active':'')+'" onclick="switchCenterTab(\'webula\')">🕸 WEBULA</div>';
+  tabBar.innerHTML=webulaTab+fileTabs+forgeTab+mindTab+missionTab+browserTab+terminalTab;
 }
 
 /* ── Forge stream handlers ── */
@@ -2350,9 +3394,9 @@ function mindBack() {
 /* ====== MISSION CONTROL CONTROLLER (C-02) ====== */
 function missionSend() {
   const inp = $('mission-input');
-  if (!inp || !inp.value.trim()) return;
+  if (_missionRunning || !inp || !inp.value.trim()) return;
   const goal = inp.value.trim();
-  const visual = $('mission-visual-mode') ? $('mission-visual-mode').checked : false;
+  const requestId = ++_missionRequestId;
   inp.value = '';
   _missionRunning = true;
   const st = $('mission-status');
@@ -2365,12 +3409,24 @@ function missionSend() {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ task: goal, agent: agentSelect.value || 'SparkByte', timeout_s: 120 })
-  }).catch(e => console.warn('Control dispatch fetch error:', e));
-  send({ type: 'mission_start', goal: goal, visual: visual });
-  termPrint(`🎯 Mission dispatched: "${goal}"`, 'info');
+  }).then(async response => {
+    const result = await response.json();
+    if (requestId !== _missionRequestId) return;
+    const completed = response.ok && result.ok === true && result.status === 'completed';
+    _missionDone({
+      ok: completed,
+      result: result.result,
+      error: result.error || result.message || (completed ? '' : `Dispatch failed (HTTP ${response.status}).`)
+    });
+  }).catch(error => {
+    if (requestId !== _missionRequestId) return;
+    _missionDone({ ok: false, error: error.message || String(error) });
+  });
+  termPrint(`Mission dispatched: "${goal}"`, 'info');
 }
 
 function missionAbort() {
+  ++_missionRequestId;
   _missionRunning = false;
   const st = $('mission-status');
   if (st) {
@@ -2381,9 +3437,8 @@ function missionAbort() {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ all: true })
-  }).catch(e => console.warn('Control cancel fetch error:', e));
-  send({ type: 'mission_abort' });
-  termPrint('✕ Mission aborted.', 'warn');
+  }).catch(error => termPrint(`Cancellation request failed: ${error.message}`, 'error'));
+  termPrint('Mission cancellation requested.', 'warn');
   renderTabs();
 }
 
@@ -2459,12 +3514,15 @@ function _missionThought(d) {
 
 function _missionDone(d) {
   _missionRunning = false;
+  const success = d.success === true || d.ok === true;
   const st = $('mission-status');
   if (st) {
-    st.textContent = (d.success || d.ok) ? 'COMPLETED' : 'FAILED';
-    st.className = (d.success || d.ok) ? 'running' : 'failed';
+    st.textContent = success ? 'COMPLETED' : 'FAILED';
+    st.className = success ? 'running' : 'failed';
   }
-  termPrint(`✓ Mission completed: ${d.result || 'Done.'}`, 'success');
+  termPrint(success ? `Mission completed: ${d.result || 'Done.'}` :
+    `Mission failed: ${d.error || d.result || 'No successful result returned.'}`,
+    success ? 'success' : 'error');
   renderTabs();
 }
 
@@ -2661,6 +3719,7 @@ window.EngineSettings = {
       const data = await resp.json();
       if (data.ok && data.config) {
         this.applyToInputs(data.config);
+        if(_backendConfirmed)syncBackendState(_backendConfirmed);
       }
     } catch (err) {
       console.warn('Failed to load /api/config:', err);
@@ -2672,7 +3731,7 @@ window.EngineSettings = {
     if (cfg.current_model) {
       this.setSelectValue('cfg-current-model', cfg.current_model);
       this.setSelectValue('settings-model', cfg.current_model);
-      this.setSelectValue('model-select', cfg.current_model);
+      // Live server/backend_state controls the top model; config can lag behind it.
     }
     if (cfg.brain_model) this.setSelectValue('cfg-brain-model', cfg.brain_model);
     if (cfg.tool_model) this.setSelectValue('cfg-tool-model', cfg.tool_model);
@@ -2708,7 +3767,7 @@ window.EngineSettings = {
     this.setCheckboxValue('cfg-worktree-isolation', cfg.worktree_isolation !== false);
     this.setSelectValue('cfg-reviewer-gate-mode', cfg.reviewer_gate_mode || 'strict');
 
-    // 5. Personas
+    // 5. Agent States
     this.setInputValue('cfg-mpf-registry-file', cfg.mpf_registry_file || 'agents/Agents.mpf.json');
     this.setInputValue('cfg-behavior-states-file', cfg.behavior_states_file || 'behavior_states.json');
     this.setInputValue('cfg-signal-lexicon-file', cfg.signal_lexicon_file || 'signal_lexicon.json');
@@ -2879,6 +3938,9 @@ window.ModelCatalogManager = {
 
       if (previousValue) {
         this.selectModelWithFallback(sel, previousValue);
+      }
+      if(_backendConfirmed && ['model-select','cfg-current-model','settings-model'].includes(selId)){
+        ensureModelValue(sel,_backendConfirmed.model);
       }
     }
   },
@@ -3059,6 +4121,7 @@ async function saveEngineSettings() {
     const result = await resp.json();
     if (result.ok) {
       termPrint(`✓ Settings saved successfully (${(result.updated || []).join(', ')}).`, 'success');
+      send({type:'backend_get'});
       window.EngineSettings.loadConfig();
       closeSettings();
     } else {
@@ -3183,9 +4246,12 @@ function toggleThink(id){
 }
 function toggleChat(){
   const p=$('chat-panel');
-  p.classList.toggle('collapsed');
-  $('chat-toggle').textContent=p.classList.contains('collapsed')?'▶':'◀';
-  $('chat-body').style.display=p.classList.contains('collapsed')?'none':'flex';
+  const collapsed=p.classList.toggle('collapsed');
+  $('chat-toggle').textContent=collapsed?'▶':'◀';
+  $('chat-body').style.display=collapsed?'none':'flex';
+  if(!collapsed)p.style.width=(currentViewState.chat_width_px||340)+'px';
+  currentViewState.chat_collapsed=collapsed;
+  saveViewState();
 }
 
 chatInput.addEventListener('keydown',e=>{
@@ -3296,8 +4362,7 @@ modelSelect.onchange=e=>{
   } else {
     customModelInput.style.display = 'none';
     if (modelSelect.value !== model) modelSelect.value = model;
-    localStorage.setItem('sb_model', model);
-    send({type:'model_change',model});
+    requestBackendSelection(model);
   }
 };
 
@@ -3334,8 +4399,7 @@ function handleCustomModelApply(val) {
   modelSelect.value = val;
   if (settingsModelEl) settingsModelEl.value = val;
 
-  localStorage.setItem('sb_model', val);
-  send({type:'model_change',model:val});
+  requestBackendSelection(val);
 }
 
 customModelInput.addEventListener('keydown', e => {
@@ -3455,23 +4519,90 @@ function promptNewDir(){const n=prompt('New folder name:');if(n)send({type:'buil
   function onHMove(e){termWrap.style.height=Math.max(60,sH+(sY-e.clientY))+'px';}
   function onHUp(){document.removeEventListener('mousemove',onHMove);document.removeEventListener('mouseup',onHUp);}
 
-  // Vertical: sidebar ↔ center
-  const sbRes=$('sidebar-resizer'),sidebar=$('sidebar');
-  let sX1,sW1;
-  sbRes.addEventListener('mousedown',e=>{
-    sX1=e.clientX;sW1=sidebar.offsetWidth;sbRes.classList.add('dragging');
-    document.addEventListener('mousemove',onSBMove);document.addEventListener('mouseup',onSBUp);e.preventDefault();});
-  function onSBMove(e){sidebar.style.width=Math.max(100,Math.min(500,sW1+(e.clientX-sX1)))+'px';}
-  function onSBUp(){sbRes.classList.remove('dragging');document.removeEventListener('mousemove',onSBMove);document.removeEventListener('mouseup',onSBUp);}
-
-  // Vertical: center ↔ chat panel
-  const chatRes=$('chat-resizer'),chatPanel=$('chat-panel');
-  let sX2,sW2;
-  chatRes.addEventListener('mousedown',e=>{
-    sX2=e.clientX;sW2=chatPanel.offsetWidth;chatRes.classList.add('dragging');
-    document.addEventListener('mousemove',onChatMove);document.addEventListener('mouseup',onChatUp);e.preventDefault();});
-  function onChatMove(e){chatPanel.style.width=Math.max(160,Math.min(600,sW2-(e.clientX-sX2)))+'px';}
-  function onChatUp(){chatRes.classList.remove('dragging');document.removeEventListener('mousemove',onChatMove);document.removeEventListener('mouseup',onChatUp);}
+  // SIDEBAR RESIZER 2026-10-18
+  // Resizing with Pointer Events supports mouse, stylus and touch. Keep the
+  // central editor/graph usable and persist each width on release.
+  const sbRes=$('sidebar-resizer'), sidebar=$('sidebar');
+  const chatRes=$('chat-resizer'), chatPanel=$('chat-panel');
+  const main=$('main');
+  const MIN_CENTER=340, DIVIDERS=24;
+  const limits = (side) => {
+    const other=side==='left'?chatPanel:sidebar;
+    const max=Math.min(side==='left'?580:Math.max(300,Math.round(main.clientWidth*.72)),
+      main.clientWidth-other.getBoundingClientRect().width-MIN_CENTER-DIVIDERS);
+    return {min:side==='left'?190:220,max:Math.max(side==='left'?190:220,max)};
+  };
+  const applyWidth = (side,w,save) => {
+    const target=side==='left'?sidebar:chatPanel;
+    const b=limits(side), width=Math.round(Math.max(b.min,Math.min(b.max,w)));
+    target.style.width=width+'px';
+    if(save){
+      currentViewState[side==='left'?'sidebar_width_px':'chat_width_px']=width;
+      saveViewState();
+    }
+    if(_currentCenterTab==='webula' && typeof webulaRender==='function' &&
+       typeof webulaGraph!=='undefined' && webulaGraph){
+      const stage=$('webula-graph-stage');
+      if(stage && stage.clientWidth>0)webulaGraph.width(stage.clientWidth).height(stage.clientHeight);
+    }
+    return width;
+  };
+  function installPanelResizer(handle,side){
+    handle.title=side==='left'?'Drag to resize Webula Explorer. Double-click to reset.':
+                                'Drag to resize SparkByte chat. Double-click to reset.';
+    handle.setAttribute('role','separator');
+    handle.setAttribute('aria-orientation','vertical');
+    handle.setAttribute('aria-label',side==='left'?'Resize Webula Explorer':'Resize SparkByte chat');
+    handle.setAttribute('tabindex','0');
+    const target=side==='left'?sidebar:chatPanel;
+    const fallback=side==='left'?290:340;
+    const resizeKey=side==='left'?'sidebar_width_px':'chat_width_px';
+    let drag=null;
+    const move=(e)=>{
+      if(!drag || e.pointerId!==drag.id)return;
+      const delta=e.clientX-drag.x;
+      applyWidth(side,drag.width+(side==='left'?delta:-delta),false);
+      e.preventDefault();
+    };
+    const end=(e)=>{
+      if(!drag || e.pointerId!==drag.id)return;
+      const w=target.getBoundingClientRect().width;
+      drag=null;handle.classList.remove('dragging');
+      document.body.classList.remove('panel-resizing');
+      document.removeEventListener('pointermove',move);
+      document.removeEventListener('pointerup',end);
+      document.removeEventListener('pointercancel',end);
+      applyWidth(side,w,true);
+    };
+    handle.addEventListener('pointerdown',e=>{
+      if(e.button!==0 || _focusMode || target.classList.contains('collapsed'))return;
+      drag={id:e.pointerId,x:e.clientX,width:target.getBoundingClientRect().width};
+      handle.classList.add('dragging');
+      document.body.classList.add('panel-resizing');
+      document.addEventListener('pointermove',move,{passive:false});
+      document.addEventListener('pointerup',end);
+      document.addEventListener('pointercancel',end);
+      e.preventDefault();
+    });
+    handle.addEventListener('keydown',e=>{
+      if(e.key==='ArrowLeft'||e.key==='ArrowRight'){
+        const sign=e.key==='ArrowRight'?1:-1;
+        applyWidth(side,target.getBoundingClientRect().width+
+          (side==='left'?sign:-sign)*(e.shiftKey?40:15),true);
+        e.preventDefault();
+      }else if(e.key==='Home'||e.key==='End'){
+        const b=limits(side);
+        applyWidth(side,e.key==='Home'?b.min:b.max,true);
+        e.preventDefault();
+      }
+    });
+    handle.addEventListener('dblclick',()=>applyWidth(side,fallback,true));
+    // Apply persisted size on initial load (subject to current viewport).
+    const remembered=Number(currentViewState[resizeKey]);
+    if(Number.isFinite(remembered)&&remembered>0)applyWidth(side,remembered,false);
+  }
+  installPanelResizer(sbRes,'left');
+  installPanelResizer(chatRes,'right');
 })();
 
 function toggleTerminalMaximize() {
@@ -3894,6 +5025,7 @@ function _applyTokens(d){
 /* ====== FOCUS MODE ====== */
 let _focusMode = false;
 function toggleFocusMode(on){
+  if(!_focusMode && _webulaFullView)exitWebulaFullView(false);
   _focusMode = (on !== undefined) ? on : !_focusMode;
   const main = $('main'), sidebar = $('sidebar'), center = document.getElementById('center');
   const sbRes = $('sidebar-resizer'), chatRes = $('chat-resizer');
@@ -3911,7 +5043,7 @@ function toggleFocusMode(on){
     center && (center.style.display='');
     sbRes && (sbRes.style.display='');
     chatRes && (chatRes.style.display='');
-    chatPanel.style.width=''; chatPanel.style.minWidth='';
+    chatPanel.style.width=(currentViewState.chat_width_px||340)+'px'; chatPanel.style.minWidth='';
     if(btn){btn.textContent='◈ FOCUS'; btn.style.background='rgba(0,200,255,0.1)';}
   }
 }
@@ -3958,6 +5090,15 @@ function hideFileViewer(){
 /* ====== BOOT ====== */
 loadViewState();
 applyRestoredViewState();
+if(location.pathname==='/workspace'){
+ const sb=$('sidebar');
+ sb.classList.remove('hidden');sb.classList.add('active');
+ const remembered=Number(currentViewState.sidebar_width_px);
+ sb.style.width=(Number.isFinite(remembered)&&remembered>=190?remembered:290)+'px';
+ currentViewState.sidebar_visible=true;
+ switchCenterTab('webula',false);
+}
+webulaUseEngine();
 window.EngineSettings.loadConfig();
 window.ModelCatalogManager.fetchCatalog();
 connect();

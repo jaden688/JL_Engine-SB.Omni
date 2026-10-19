@@ -56,7 +56,7 @@ The engine is built on **Julia 1.12.6** running on Windows x86_64. Dependency re
 The core engine provides an autonomous cognitive runtime operating on a 20-cell (5×4) behavioral lattice:
 - **`Backends.jl`**: Model provider routing abstraction (`AbstractBackend`). Primary provider is OpenRouter (`DEFAULT_OPENROUTER_ENDPOINT`, `DEFAULT_OPENROUTER_MODEL = "deepseek/deepseek-v4-flash"`). Extensible to Ollama, Gemini, Cerebras, and Azure.
 - **`Behavior.jl`**: State machine managing cognitive modes (Focus, Explore, Sprint, Drift, Rest) and mode transitions.
-- **`MPF.jl` & `AgentManager.jl`**: Multi-Persona Framework managing agent loadouts (`data/agents/Agents.mpf.json`). Cross-agent relation search uses explicit `return nothing` type safety.
+- **`MPF.jl` & `AgentManager.jl`**: Multi-Agent Framework managing agent loadouts (`data/agents/Agents.mpf.json`). Cross-agent relation search uses explicit `return nothing` type safety.
 - **`Signals.jl`**: Turn signal scorer evaluating user input sentiment, complexity, and urgency.
 - **`Aperture.jl`**: Emotional aperture modulating temperature, top_p, and generation bounds.
 - **`Drift.jl`**: Entropy and pressure tracking preventing cognitive stagnation or looping.

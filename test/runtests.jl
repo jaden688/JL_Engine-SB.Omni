@@ -32,3 +32,5 @@ include("test_a2a_discovery.jl")
 include("test_a2a_billing.jl")
 include("test_a2a_protocol.jl")
 include("test_control_api.jl")
+
+include("test_agent_registry.jl")

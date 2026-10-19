@@ -23,10 +23,10 @@ Establish a fresh clone on feature/omni-ascension, instantiate Julia dependencie
 Implement live model catalog retrieval, streaming chat responses, and fallback handling with OpenRouter as the primary provider and extensible architecture for additional providers. Store credentials securely and ensure typed configuration persists across restarts and governs runtime behavior.
 
 ### R3. Comprehensive UI Control Center (Wave 2)
-Deliver a responsive control center covering the full product scope (Navigation, Model & Provider Manager, Agent Control, Personas, Tool Forge, Memory Explorer, Workspace & File Explorer, Diagnostics & Logs). All UI state must map directly to the authoritative Julia runtime rather than static mocks.
+Deliver a responsive control center covering the full product scope (Navigation, Model & Provider Manager, Agent Control, Agents, Tool Forge, Memory Explorer, Workspace & File Explorer, Diagnostics & Logs). All UI state must map directly to the authoritative Julia runtime rather than static mocks.
 
 ### R4. Orchestration, Memory, Tools & Safe Porting (Waves 3-5)
-Integrate multi-agent teamwork task management with concurrent worktrees, reactive personas, persistent memory/context explorer, dynamic tool forging with Julia dispatch/world-age safety, and workspace-scoped routing. Port features strictly through isolated worktrees and automated validation.
+Integrate multi-agent teamwork task management with concurrent worktrees, reactive agents, persistent memory/context explorer, dynamic tool forging with Julia dispatch/world-age safety, and workspace-scoped routing. Port features strictly through isolated worktrees and automated validation.
 
 ### R5. System Hardening & Release Verification (Wave 6)
 Perform end-to-end regression testing across all integrated subsystems, concurrency safety checks, database migration tests, and error recovery validation. Produce reproducible test logs and operational documentation.

@@ -263,21 +263,21 @@ end
         @test err isa MethodError || err isa Exception
     end
 
-    # 6. Valid Local Tool Dispatch: read_file Project.toml
+    # 6. Failed local tool dispatch must not claim completion
     s_tool = _mock_request("POST", "/control/dispatch", JSON.json(Dict(
         "task" => "read_file Project.toml",
         "agent" => "OmniTester",
         "timeout_s" => 30
     )); engine=engine)
-    @test s_tool.status == 200
+    @test s_tool.status == 500
     d_tool = _response_json(s_tool)
-    @test d_tool["ok"] == true
-    @test d_tool["status"] == "completed"
+    @test d_tool["ok"] == false
+    @test d_tool["status"] == "failed"
     @test d_tool["agent"] == "OmniTester"
     @test haskey(d_tool, "task_id")
     @test length(d_tool["tools_called"]) >= 1
     @test d_tool["tools_called"][1]["tool"] == "read_file"
-    @test d_tool["tools_called"][1]["status"] in ["success", "error"]
+    @test d_tool["tools_called"][1]["status"] == "error"
 
     # 6b. Valid Local Tool Dispatch with clean output: get_os_info
     s_os = _mock_request("POST", "/control/dispatch", JSON.json(Dict(

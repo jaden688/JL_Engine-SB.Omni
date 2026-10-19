@@ -96,7 +96,7 @@ function _db_write_turn_snapshot(snapshot::Dict, agent::String, model::String,
 end
 
 # Store raw reasoning/thinking traces from reasoning models
-function _db_write_reasoning(context::String, reasoning::String, model::String, agent::String="SparkByte")
+function _db_write_reasoning(context::AbstractString, reasoning::AbstractString, model::AbstractString, agent::AbstractString="SparkByte")
     db = _state[:db]
     db === nothing && return
     isempty(strip(reasoning)) && return
@@ -1145,14 +1145,24 @@ end
 function tool_browse_url(args)
     ctx = _state[:browser_context]
     ctx === nothing && return Dict("error" => "Browser not initialized.")
+    page = nothing
     try
         page = ctx.new_page()
-        page.goto(string(args["url"]), wait_until="networkidle")
+        page.goto(string(args["url"]), wait_until="domcontentloaded", timeout=30000)
         text = pyconvert(String, page.evaluate("() => document.body.innerText"))
-        page.close()
         @async try; _db_write_web_cache(string(args["url"]), text); catch e; @warn "Web cache write failed" exception=(e, catch_backtrace()); end
-        Dict("content" => first(text, 5000))
-    catch e Dict("error" => string(e)) end
+        return Dict("content" => first(text, 5000))
+    catch e
+        return Dict("error" => string(e))
+    finally
+        if page !== nothing
+            try
+                page.close()
+            catch err
+                @warn "Failed to close browser tool page" exception=(err, catch_backtrace())
+            end
+        end
+    end
 end
 
 # --- Memory ---
@@ -1629,9 +1639,10 @@ function tool_playwright_interact(args)
     url     = string(get(args, "url", ""))
     actions = get(args, "actions", Any[])
     results = Any[]
+    page = nothing
     try
         page = ctx.new_page()
-        isempty(url) || page.goto(url, wait_until="networkidle")
+        isempty(url) || page.goto(url, wait_until="domcontentloaded", timeout=30000)
         for action in actions
             atype    = string(get(action, "type", ""))
             selector = string(get(action, "selector", ""))
@@ -1639,7 +1650,7 @@ function tool_playwright_interact(args)
             timeout  = Int(get(action, "timeout_ms", 5000))
             try
                 if atype == "goto"
-                    page.goto(value, wait_until="networkidle")
+                    page.goto(value, wait_until="domcontentloaded", timeout=timeout)
                     push!(results, Dict("type" => "goto", "url" => value, "ok" => true))
                 elseif atype == "click"
                     page.click(selector, timeout=timeout)
@@ -1679,10 +1690,17 @@ function tool_playwright_interact(args)
                 push!(results, Dict("type" => atype, "ok" => false, "error" => first(string(e), 300)))
             end
         end
-        page.close()
         Dict("results" => results, "url" => url, "action_count" => length(results))
     catch e
         Dict("error" => string(e))
+    finally
+        if page !== nothing
+            try
+                page.close()
+            catch err
+                @warn "Failed to close browser interaction page" exception=(err, catch_backtrace())
+            end
+        end
     end
 end
 

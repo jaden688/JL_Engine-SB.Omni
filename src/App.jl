@@ -132,19 +132,36 @@ function _open_memory_db(root::String)
     return db
 end
 
+# Close dependents before the Playwright driver, including partial startup.
+function _close_browser_stack(stack)
+    for (label, resource, method) in (
+        ("browser context", stack.browser_context, :close),
+        ("browser", stack.browser, :close),
+        ("Playwright", stack.pw_instance, :stop),
+    )
+        resource === nothing && continue
+        try
+            getproperty(resource, method)()
+        catch err
+            @warn "Failed to close $label cleanly" exception=(err, catch_backtrace())
+        end
+    end
+    return nothing
+end
+
 function _start_browser_context()
+    pw_instance = browser = browser_context = nothing
     try
-        pyimport("playwright.sync_api")
-    catch e
-        @warn "Browser stack unavailable — Playwright not installed (`python -m playwright install`). browse_url is disabled until Python deps are present." exception=(e, catch_backtrace())
+        sync_playwright = pyimport("playwright.sync_api").sync_playwright
+        pw_instance = sync_playwright().start()
+        browser = pw_instance.chromium.launch(headless=_looks_true(get(ENV, "SPARKBYTE_BROWSER_HEADLESS", "0")))
+        browser_context = browser.new_context()
+        return (; pw_instance, browser, browser_context)
+    catch err
+        _close_browser_stack((; pw_instance, browser, browser_context))
+        @warn "Browser stack unavailable; browser tools are disabled." exception=(err, catch_backtrace())
         return (; pw_instance=nothing, browser=nothing, browser_context=nothing)
     end
-    println("👁️  Initializing Web Eyes...")
-    sync_playwright = pyimport("playwright.sync_api").sync_playwright
-    pw_instance = sync_playwright().__enter__()
-    browser = pw_instance.chromium.launch(headless=true)
-    browser_context = browser.new_context()
-    return (; pw_instance, browser, browser_context)
 end
 
 function _seed_self_context!(db::SQLite.DB, root::String)
@@ -465,18 +482,7 @@ function app_main(; host::String=get(ENV, "SPARKBYTE_HOST", DEFAULT_HOST),
         end
     end
     atexit() do
-        try
-            browser_stack.browser.close()
-        catch err
-            @warn "Failed to close browser cleanly" exception=(err, catch_backtrace())
-        end
-    end
-    atexit() do
-        try
-            browser_stack.pw_instance.__exit__(nothing, nothing, nothing)
-        catch err
-            @warn "Failed to close Playwright cleanly" exception=(err, catch_backtrace())
-        end
+        _close_browser_stack(browser_stack)
     end
 
     println("⚡ SPARKBYTE LATTICE BOOTING...")

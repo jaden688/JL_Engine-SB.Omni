@@ -10,7 +10,7 @@ const UI_ICON_512 = read(joinpath(@__DIR__, "icon-512.png"))
 # ── Dynamic web-root rendering ─────────────────────────────────────────────
 # The webroot is a template keyed to the ACTIVE operator. Every request pulls
 # the operator's name + description from the loaded MPF config and renders it
-# fresh — nothing about the current persona is hard-coded in served output.
+# fresh — nothing about the current agent is hard-coded in served output.
 function ui_page(op_name::AbstractString, op_desc::AbstractString)
     return replace(
         read(joinpath(@__DIR__, "ui.html"), String),

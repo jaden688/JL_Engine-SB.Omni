@@ -48,8 +48,10 @@ function init_telemetry(project_root::String; db=nothing)
     telem_root = _telemetry_root(project_root)
     _telem_path[] = joinpath(telem_root, "full_telemetry.jsonl")
     _telem_db[]   = db
+    init_session_audit(telem_root)
     log_event("session_start", Dict{String,Any}(
         "session_id" => _session_id[],
+        "session_audit_directory" => _audit_session_root[],
         "project_root" => project_root,
         "state_root" => telem_root,
         "julia_version" => string(VERSION),
@@ -112,6 +114,8 @@ function log_event(event::String, data::Dict{String,Any} = Dict{String,Any}())
             println(f, clean_line)
         end
     end
+
+    append_session_event(event, data)
 
     # ③ Print formatted telemetry summary to console
     _print_telemetry_console(event, data)
@@ -226,6 +230,8 @@ function log_api_response(model, status, body_len, loop_iter;
 end
 
 function log_tool_call(name, args, loop_iter)
+    append_session_event("tool_call_full", Dict{String,Any}(
+        "tool_name"=>string(name), "loop_iter"=>Int(loop_iter), "arguments"=>args))
     safe_args = try JSON.parse(JSON.json(args)) catch; Dict("_raw" => string(args)) end
     # Redact large fields like code blobs
     if haskey(safe_args, "content") && length(string(get(safe_args, "content", ""))) > 200
@@ -239,6 +245,9 @@ function log_tool_call(name, args, loop_iter)
 end
 
 function log_tool_result(name, result, loop_iter; elapsed_ms=0)
+    append_session_event("tool_result_full", Dict{String,Any}(
+        "tool_name"=>string(name),"loop_iter"=>Int(loop_iter),
+        "elapsed_ms"=>elapsed_ms,"result"=>result))
     safe_result = try JSON.parse(JSON.json(result)) catch; Dict("_raw" => string(result)) end
     result_str = JSON.json(safe_result)
     if length(result_str) > 500

@@ -117,7 +117,7 @@ end
 
     # 2. Valid local dispatch: direct local tool invocation
     body_tool = JSON.json(Dict(
-        "task" => "read_file Project.toml",
+        "task" => "get_os_info",
         "agent" => "SparkByte",
         "timeout_s" => 30
     ))
@@ -129,7 +129,7 @@ end
     @test tool_data["status"] == "completed"
     @test haskey(tool_data, "task_id")
     @test length(tool_data["tools_called"]) >= 1
-    @test tool_data["tools_called"][1]["tool"] == "read_file"
+    @test tool_data["tools_called"][1]["tool"] == "get_os_info"
 
     # 3. Valid local dispatch: general prompt with NoopBackend
     # Register NoopBackend as active to verify backend integration
@@ -170,4 +170,16 @@ end
     all_data = _response_json(stream_all)
     @test all_data["ok"] == true
     @test all_data["status"] == "cancelled"
+end
+
+@testset "Control dispatch reports local tool failures" begin
+    engine = JLEngine.JLEngineCore()
+    stream = MockHttpStream(JSON.json(Dict("task" => "read_file", "agent" => "SparkByte")))
+    BYTE._handle_control_dispatch_request(stream, engine)
+    data = _response_json(stream)
+    @test stream.status == 500
+    @test data["ok"] == false
+    @test data["status"] == "failed"
+    @test haskey(data, "error")
+    @test !occursin("successfully", get(data, "result", ""))
 end

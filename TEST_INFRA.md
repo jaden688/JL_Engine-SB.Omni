@@ -140,13 +140,13 @@ The E2E test harness is structured into 4 distinct tiers:
 
 ### F12: Comprehensive 16-View UI Navigation
 - **T1-F12-01:** Web control center serves static HTML/JS/CSS assets on `http://127.0.0.1:8081/`.
-- **T1-F12-02:** Navigation sidebar renders selectors for all 16 views (Chat, Dashboard, Agent Control, Teamwork Board, Model Lab, Provider Manager, Persona Studio, Tool Forge, Plugins, Memory, Workspace, Terminal, Browser, Inspector, Logs, Settings).
+- **T1-F12-02:** Navigation sidebar renders selectors for all 16 views (Chat, Dashboard, Agent Control, Teamwork Board, Model Lab, Provider Manager, Agent Studio, Tool Forge, Plugins, Memory, Workspace, Terminal, Browser, Inspector, Logs, Settings).
 - **T1-F12-03:** View switching activates corresponding container and updates browser hash/route without page reload.
 - **T1-F12-04:** Responsive layout maintains sidebar collapse toggle for compact desktop viewports.
 - **T1-F12-05:** UI assets contain zero dead links or missing script references (HTTP 404 check).
 
 ### F13: 15 Authoritative Settings Screens
-- **T1-F13-01:** All 15 settings screens (Models, Providers, Agents, Personas, Chat, Appearance, Workspaces, Safety, Browser, Memory, Voice, Advanced/Julia, Tools, Automations, Diagnostics) exist in UI DOM.
+- **T1-F13-01:** All 15 settings screens (Models, Providers, Agents, Agents, Chat, Appearance, Workspaces, Safety, Browser, Memory, Voice, Advanced/Julia, Tools, Automations, Diagnostics) exist in UI DOM.
 - **T1-F13-02:** Each setting control maps directly to an HTTP `GET /api/config` key.
 - **T1-F13-03:** Submitting a setting change in UI issues `POST /api/config` and receives confirmation.
 - **T1-F13-04:** Unsupported options render visibly disabled with tooltip rather than silently accepting input.
@@ -187,12 +187,12 @@ The E2E test harness is structured into 4 distinct tiers:
 - **T1-F18-04:** Task completion triggers automated merge validation check against base branch before integration.
 - **T1-F18-05:** Worktree teardown cleans up filesystem directory (`git worktree remove`) after review approval.
 
-### F19: Reactive Persona Studio & Behavior Lattice
-- **T1-F19-01:** Persona Studio loads Modular Persona File (`.mpf.json`) schemas into editable controls.
+### F19: Reactive Agent Studio & Behavior Lattice
+- **T1-F19-01:** Agent Studio loads Modular Agent File (`.mpf.json`) schemas into editable controls.
 - **T1-F19-02:** 20-cell cognitive lattice displays current activations and weights.
 - **T1-F19-03:** Parameter sliders modify `drift`, `gait`, `aperture`, and `rhythm` in real time.
-- **T1-F19-04:** Persona state transition triggers dynamic prompt modification based on state thresholds.
-- **T1-F19-05:** Export function serializes active persona configuration into valid MPF JSON schema.
+- **T1-F19-04:** Agent state transition triggers dynamic prompt modification based on state thresholds.
+- **T1-F19-05:** Export function serializes active agent configuration into valid MPF JSON schema.
 
 ### F20: Persistent Memory & Context Explorer
 - **T1-F20-01:** SQLite database table `memory` persists entries with timestamp, tag, key, and content.
@@ -402,12 +402,12 @@ The E2E test harness is structured into 4 distinct tiers:
 - **T2-F18-04:** Merge conflict between worktree and main branch marks task in `review_conflict` state.
 - **T2-F18-05:** Disk full condition during worktree checkout aborts cleanly and rolls back worktree registration.
 
-### F19-B: Reactive Persona Studio Boundaries
+### F19-B: Reactive Agent Studio Boundaries
 - **T2-F19-01:** Loading corrupted or non-JSON MPF file displays validation error message.
 - **T2-F19-02:** Parameter slider set to extreme bounds (`0.0` or `1.0`) maintains stable cognitive calculations.
 - **T2-F19-03:** Rapid slider dragging (50 events/second) throttles WebSocket updates to maintain UI responsiveness.
-- **T2-F19-04:** Importing persona with missing required fields populates default profile values.
-- **T2-F19-05:** Switching personas mid-turn applies new persona prompt cleanly on subsequent turn.
+- **T2-F19-04:** Importing agent with missing required fields populates default profile values.
+- **T2-F19-05:** Switching agents mid-turn applies new agent prompt cleanly on subsequent turn.
 
 ### F20-B: Persistent Memory Boundaries
 - **T2-F20-01:** Memory search query containing SQL injection patterns (`' OR 1=1; --`) executes safely via parameterized query.
@@ -499,7 +499,7 @@ The E2E test harness is structured into 4 distinct tiers:
 | **T3-COMB-04** | F20 + F21 | **Persistent Memory + Dynamic Tool Forge:** Dynamically forged tool stores execution history in persistent SQLite memory; subsequent agent turns retrieve tool results from memory. |
 | **T3-COMB-05** | F02 + F03 | **Port Binding + Non-Destructive Recovery:** Simulating an engine restart while port 8081 has active TCP connections verifies socket graceful reuse without invoking destructive process kills. |
 | **T3-COMB-06** | F11 + F25 | **Credential Sanitization + Regression Testing:** Full test suite execution produces zero unmasked API keys across logs, test reports, and SQLite test artifacts. |
-| **T3-COMB-07** | F19 + F21 | **Persona Lattice + Dynamic Tools:** Persona cognitive drift triggers dynamic tool synthesis based on behavioral aperture; newly synthesized tool executes with `Base.invokelatest`. |
+| **T3-COMB-07** | F19 + F21 | **Agent Lattice + Dynamic Tools:** Agent cognitive drift triggers dynamic tool synthesis based on behavioral aperture; newly synthesized tool executes with `Base.invokelatest`. |
 | **T3-COMB-08** | F22 + F23 | **Workspace Boundaries + Host Execution:** Sandboxed terminal commands enforce workspace root boundaries; attempts to execute commands targeting parent paths are denied. |
 | **T3-COMB-09** | F03 + F26 | **Non-Destructive Recovery + DB Migration:** Applying forward SQLite migrations during simulated crash recovery relies on native WAL checkpointing without deleting `-wal` files. |
 | **T3-COMB-10** | F17 + F24 | **Teamwork Task Board + Browser Automation:** Agent on task board executes Playwright browser task, captures page screenshot, attaches screenshot to task card, and requests review. |
