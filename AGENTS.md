@@ -1,260 +1,158 @@
 # JL Engine (SparkByte Omni) — Agent Guide
 
-A Julia-native AI agent engine with a dynamic behavioral control layer, live tool forging, and SQLite-based persistent memory. **Not a chatbot wrapper** — the entire behavioral pipeline runs *before* any LLM call.
+Julia-native agent engine. A behavioral control pipeline (`src/JLEngine/`) runs on every
+turn *before* the LLM call, setting temperature/top_p and an advisory payload. `BYTE/` is
+the WebSocket agentic shell (LLM ↔ tool loop, live tool forging). Runtime state lives in
+SQLite. Not a chatbot wrapper.
 
----
-
-## Essential Commands
+## Commands
 
 | Action | Command |
 |---|---|
-| **Boot engine** | `julia sparkbyte.jl` |
-| **Boot with project** | `julia --project=. sparkbyte.jl` |
-| **UI** | http://127.0.0.1:8081 |
-| **A2A endpoint** | http://127.0.0.1:8082 |
-| **MCP (stdio)** | `python mcp_server/server.py` |
-| **MCP (HTTP/SSE)** | `python mcp_server/server.py --http` (port 8083) |
-| **Docker compose** | `docker compose up --build` |
-| **Smoke test endpoints** | `powershell -File scripts/smoke_endpoints.ps1` |
-| **Test** | `julia --project=. -e 'Pkg.test()'` (minimal — see test/ dir) |
-| **Env override** | `SPARKBYTE_SKIP_PKG_INSTANTIATE=1` to skip `Pkg.instantiate()` |
+| Boot (dev) | `julia sparkbyte.jl` — self-activates `@__DIR__`; same as `julia --project=. sparkbyte.jl` |
+| UI | http://127.0.0.1:8081 |
+| A2A | http://127.0.0.1:8082 |
+| Unit tests | `julia --project=. -e 'using Pkg; Pkg.test()'` (runs `test/runtests.jl`) |
+| One suite | `julia --project=. test/test_backends.jl` (each `test_*.jl` is self-contained) |
+| E2E harness | `julia --project=. tests/e2e/runner.jl --tier=1` |
+| MCP bridge | `python mcp_server/server.py` (stdio) · `--http` (SSE :8083) · `python mcp_server/http_server.py` (:8000) |
+| MCP smoke | `python mcp_server/smoke_test.py` (`RUN_WS=1` also hits the live engine) |
+| Endpoint smoke | `powershell -File scripts/smoke_endpoints.ps1` |
+| Docker | `docker compose up --build` |
+| Skip dep install | `SPARKBYTE_SKIP_PKG_INSTANTIATE=1` |
+
+Tests do **not** need a running engine: the A2A and control-API suites exercise HTTP
+in-process with mock streams. `runtests.jl` also shells out to `tool_execute_code`
+(Python), so a system `python` must be on PATH.
 
----
-
-## Project Structure
-
-```
-JL_Engine-SB.Omni/
-├── sparkbyte.jl              # Entry point — activates project, health check, calls JLEngine.app_main()
-├── src/
-│   ├── App.jl                # Main boot: loads .env, seeds DB, starts BYTE + A2A + Julian loop
-│   └── JLEngine/             # Behavioral middleware (the "engine")
-│       ├── Core.jl           # JLEngineCore struct, analyze_turn!, run_turn!, set_cognitive_callback!
-│       ├── Types.jl          # EngineConfig, MPFProfile, BehaviorState, GearModifiers, TurnSignals, etc.
-│       ├── Signals.jl        # SignalScorer — scores user msg on sentiment/arousal/directive/confusion/pace
-│       ├── Behavior.jl       # BehaviorStateMachine — 5×4 grid (intensity × control), 20 cells
-│       ├── Drift.jl          # DriftPressureSystem — 0.0–1.0 misalignment score, temp_delta, action_level
-│       ├── Rhythm.jl         # RhythmEngine — flip/flop/trot modes with momentum & attractors
-│       ├── Aperture.jl       # EmotionalAperture — OPEN/FOCUSED/TIGHT temp/top_p modes
-│       ├── State.jl          # StateManager — stability score, advisory messages
-│       ├── Memory.jl         # HybridMemorySystem — short-term + long-term SQLite-backed
-│       ├── AgentManager.jl   # Loads/selects agents from MPF registry + JSON files
-│       ├── MPF.jl            # Multi-Personality Framework — loads agent profiles from registry
-│       ├── Backends.jl       # Backend registry (OpenRouter, NoopStub), model switching
-│       └── Config.jl         # JSON loading utilities, resolve_path, load_engine_config
-├── BYTE/
-│   └── src/
-│       ├── BYTE.jl           # Module: WebSocket server, agentic loop (LLM ↔ tools), forge hooks, UI broadcast
-│       ├── Tools.jl          # Static tool dispatch (read/write/run/browse/forge/bluetooth/SMS), forged tool registry
-│       ├── Schema.jl         # Tool definitions in JSON schema format (Google function_declarations)
-│       ├── Telemetry.jl      # Session logging, cognitive thought logging
-│       ├── UI.jl             # HTTP handler for UI page, health checks
-│       └── ui.html           # WebSocket-based browser UI (inlined single-file)
-├── a2a_server.jl             # Google A2A protocol — /.well-known/agent.json, JSON-RPC tasks/send
-├── mcp_server/server.py      # MCP bridge (stdio/SSE/HTTP) — reads SQLite, connects to engine WS
-├── data/
-│   ├── agents/               # MPF agent files (SparkByte_Full.json, Slappy_Full.json, etc.)
-│   └── JLframe_Engine_Framework.json  # Master engine config + core rules
-├── test/
-│   └── test_dynamic_tools.jl  # Forged tool smoke test output log
-└── compose.yaml              # Docker Compose — maps 8081 & 8082
-```
-
----
-
-## Architecture & Control Flow
-
-### Per-turn pipeline (src/JLEngine/Core.jl):
-
-```
-User message → SignalScorer → BehaviorStateMachine → DriftPressureSystem 
-→ RhythmEngine → EmotionalAperture → Advisory (StateManager) → LLM call → Tool dispatch → Reply
-```
-
-Every turn writes a **turn_snapshot** to SQLite with full behavioral state (gait, rhythm, aperture, drift, stability).
-
-### Key runtime modules:
-
-1. **BYTE module** (`BYTE/src/BYTE.jl`) — The agentic shell: WebSocket server, LLM ↔ tool loop, forge, UI broadcast. Runs the main agentic loop calling `process_message` for each user message.
-
-2. **JLEngine Core** (`src/JLEngine/Core.jl`) — Behavioral middleware. `analyze_turn!` scores the message, `run_turn!` executes the full behavioral pipeline. `set_cognitive_callback!` bridges engine ticks to UI.
-
-3. **A2A Server** (`a2a_server.jl`) — Google A2A protocol on port 8082. `/.well-known/agent.json` for discovery, JSON-RPC `tasks/send`. Booted from `App.jl` via `start_a2a_server`.
-
-4. **MCP Bridge** (`mcp_server/server.py`) — Python FastMCP server. Stdio by default (for IDE integration), optional SSE/HTTP. Read-only access to SQLite memory + Julian quarry. Run as: `python mcp_server/server.py`
-
-5. **App.jl boot sequence**:
-   - Load `.env` via `_load_env!`
-   - Open/create SQLite DB (`sparkbyte_memory.db`) with full schema (memory, tools, thoughts, knowledge, agents, behavior_states, sessions, web_cache, tool_usage_log, telemetry, turn_snapshots)
-   - Initialize Playwright browser context
-   - Seed engine state into DB (`_seed_self_context!`)
-   - Start BYTE HTTP/WebSocket server
-   - Start A2A server
-   - Optionally start Julian autonomous loop if `JULIAN_AUTONOMOUS_SECONDS > 0`
-
----
-
-## Behavioral System (The "Brain")
-
-### Behavior Grid — 5×4 Matrix (Intensity × Control)
-
-Scored from user signals each turn. 20 cells, each with name/expressiveness/pacing/tone/memory_strictness.
-
-### Gaits
-
-| Gait | Trigger | Effect |
-|---|---|---|
-| `idle` | Low signal intensity, no directive | Passive, low energy |
-| `walk` | Default calm state | Balanced |
-| `trot` | Medium intensity or directive | Faster response |
-| `sprint` | High arousal + urgent signals | Max speed, higher temperature |
-
-### Rhythm Modes
-
-| Mode | Behavior |
-|---|---|
-| `flip` | Reactive, fast-paced |
-| `flop` | Deliberate, slower, thoughtful |
-| `trot` | Balanced between flip and flop |
-
-### Aperture (Temperature Control)
-
-| Mode | temp | top_p | When |
-|---|---|---|---|
-| `OPEN` | High (~1.0) | 0.95 | Creative, exploratory |
-| `FOCUSED` | ~0.7 | 0.90 | Default |
-| `TIGHT` | Low (~0.3) | 0.85 | Precision, safety-sensitive |
-
-### Drift System
-
-Measures misalignment between user intent and agent response (0.0–1.0). High drift → temperature delta + action level escalation. Drift is the only system that can escalate to `advisory` messages or force a behavior state shift.
-
----
-
-## Tool System
-
-### Static Tools (defined in BYTE/src/Schema.jl)
-
-read_file, write_file, list_files, run_command, get_os_info, bluetooth_devices, send_sms, browse_url (Playwright), search_memory, remember, forget, list_memories, list_dynamic_tools, forge_new_tool, talk_to_claude, etc.
-
-### Forged Tools (Dynamic)
-
-The `forge_new_tool` tool allows the agent to write Julia code, evaluate it into the live `Main.BYTE` module via `include_string`, register its schema, and call it immediately — no restart. Forged tools persist in `dynamic_tools.jl` and are reloaded on boot.
-
-**Forge hook system** (`BYTE/src/BYTE.jl:_FORGE_HOOKS`): Every forge broadcasts live per-line updates to all connected UI tabs at ~55 lines/sec.
-
-### Tool Confirmation
-
-Controlled by `REQUIRE_CONFIRM` flag in `BYTE.jl`. When true, tools require UI confirmation before execution. Off by default.
-
----
-
-## Agent System (MPF — Multi-Personality Framework)
-
-Agents defined in `data/agents/Agents.mpf.json` as a registry. Each entry points to a "fat" JSON agent file with full personality definition:
-
-| Agent | Tags |
-|---|---|
-| SparkByte | quirky, creative (default) |
-| Slappy | chaotic, gremlin, hillbilly |
-| The Gremlin | chaos, builder |
-| Temporal | analytical, temporal, quantum |
-| Supervisor | safe, helper |
-
-Switch with: `/gear <AgentName>` in UI, or `set_agent!` programmatically.
-
-Each agent has: emotion_palette, drive_type, boot_prompt, personality, tone, etc.
-
----
-
-## Key Files & Their Roles
-
-| File | Purpose |
-|---|---|
-| `sparkbyte.jl` | Entry point — activates project, runs health check, calls `JLEngine.app_main()` |
-| `src/App.jl` | Boot: loads .env, opens SQLite, starts Playwright, seeds context, boots BYTE + A2A |
-| `BYTE/src/BYTE.jl` | BYTE module — WebSocket server, agentic loop, forge hooks, cognitive broadcast |
-| `BYTE/src/Tools.jl` | Tool dispatch — static tools + dynamic (forged) tool registry |
-| `BYTE/src/Schema.jl` | Tool schema definitions (Google function_declarations format) |
-| `BYTE/src/ui.html` | Single-file browser UI — inline HTML/CSS/JS, WebSocket connection to engine |
-| `src/JLEngine/Core.jl` | JLEngineCore struct, analyze_turn!, run_turn!, cognitive callback |
-| `src/JLEngine/Types.jl` | Core types: EngineConfig, MPFProfile, BehaviorState, TurnSignals, RhythmState |
-| `a2a_server.jl` | A2A HTTP endpoint on port 8082, JSON-RPC task handling |
-| `mcp_server/server.py` | Python MCP server (stdio/SSE/HTTP) — reads SQLite, bridges to engine |
-| `data/agents/Agents.mpf.json` | Agent registry — maps names to JSON personality files |
-| `data/JLframe_Engine_Framework.json` | Master config — engine settings, core rules |
-| `compose.yaml` | Docker Compose — builds and runs engine with both ports |
-
----
-
-## Gotchas & Non-Obvious Patterns
-
-1. **`run_turn!` vs `process_turn`**: The A2A server routes tasks through `run_turn!` (defined in `a2a_server.jl:run_turn!`). `process_turn` was **not** a real symbol — don't try to import it.
-
-2. **CondaPkg backend is forced Null**: `BYTE/src/Tools.jl` and `sparkbyte.jl` both set `JULIA_CONDAPKG_BACKEND=Null` and `JULIA_PYTHONCALL_EXE=python`. This prevents CondaPkg from auto-installing Python environments. Python deps (Playwright, etc.) must be pre-installed in the system Python.
-
-3. **SQLite schema is created at boot in App.jl**: The full schema (~15 tables) is created via `CREATE TABLE IF NOT EXISTS` on every boot in `_open_memory_db()`. If you add a new table or column, it goes there. Schema changes require boot-side migration.
-
-4. **`_seed_self_context!` is destructive**: It `DELETE FROM memory WHERE tag = 'self_tree'` and `DELETE FROM memory WHERE tag = 'self_src'` and `DELETE FROM agents` on every boot. Agent metadata is fully re-seeded.
-
-5. **Env vars are read lazily in a2a_server.jl**: Functions (not constants) like `_a2a_port()` read `ENV` at call time, so `.env` loaded later in `App.jl` takes effect. Constants in Backends.jl are read at compile time.
-
-6. **SPARKBYTE_ROOT**: Overrides runtime root detection. Must contain `data/agents/Agents.mpf.json`. Set if the engine can't find its own root.
-
-7. **Julian autonomous loop**: Enabled by setting `JULIAN_AUTONOMOUS_SECONDS > 0`. Runs a background task that periodically executes curiosity hunts and writes to the thoughts table + WebSocket broadcast (`julian_curiosity` type). The UI may need a handler for this message type.
-
-8. **MCP server has its own security sandbox**: By default, all filesystem paths must resolve under an allow-listed root. Set `MCP_ALLOW_EXTERNAL_PATHS=1` to disable. Non-loopback binding requires `MCP_BIND_ACK=I_understand_no_builtin_auth` + `MCP_AUTH_TOKEN`.
-
-9. **Test coverage is minimal**: The `test/` directory contains `test_dynamic_tools.jl` which is a log of forged tool smoke tests (not automated test code). `Pkg.test()` is configured in Project.toml but there's no formal test suite.
-
-10. **Forge is irreversible without rollback**: Forged tools are `include_string`'d into `Main.BYTE`. There is no un-forge mechanism. To remove a forged tool, restart the engine and edit `dynamic_tools.jl`.
-
-11. **Gemini requires specific model handling**: The `_GEMMA_MODELS` list in `BYTE.jl` affects how tool calls are formatted. Non-tool-calling models are listed in `_NO_TOOL_MODELS`.
-
-12. **UI is a single inlined HTML file**: `BYTE/src/ui.html` is a self-contained HTML/JS/CSS file served by `UI.jl`. It communicates with the engine over WebSocket. The terminal panel receives cognitive broadcasts and forge stream events.
-
----
-
-## Environment Variables
-
-| Variable | Default | Purpose |
-|---|---|---|
-| `SPARKBYTE_HOST` | 127.0.0.1 | WebSocket/HTTP bind |
-| `SPARKBYTE_PORT` | 8081 | Main engine port |
-| `SPARKBYTE_ROOT` | auto-detect | Override runtime root |
-| `SPARKBYTE_STATE_DIR` | <root>/data | Override data directory |
-| `SPARKBYTE_LAUNCH_BROWSER` | 1 | Set 0 to skip browser open |
-| `A2A_HOST` | 127.0.0.1 | A2A bind address |
-| `A2A_PORT` | 8082 | A2A port |
-| `A2A_API_KEY` | — | Required when exposed beyond localhost |
-| `A2A_PUBLIC_URL` | http://localhost:8082 | Public URL for agent card |
-| `OPENROUTER_API_KEY` | — | Primary LLM provider |
-| `GEMINI_API_KEY` | — | Google Gemini provider |
-| `OPENAI_API_KEY` | — | OpenAI provider |
-| `CEREBRAS_API_KEY` | — | Cerebras provider |
-| `XAI_API_KEY` | — | xAI provider |
-| `OLLAMA_BASE_URL` | — | Local Ollama endpoint |
-| `JULIAN_AUTONOMOUS_SECONDS` | 0 | Autonomous hunt interval (0=off) |
-| `GITHUB_TOKEN` | — | For Julian GitHub hunts |
-| `TWILIO_ACCOUNT_SID` | — | SMS via Twilio |
-| `TWILIO_AUTH_TOKEN` | — | SMS auth |
-| `TWILIO_FROM_NUMBER` | — | SMS sender |
-
----
-
-## MCP Server Details
-
-- **Default transport**: stdio (`python server.py`)
-- **SSE**: `python server.py --http` binds to `MCP_PORT` (default 8083)
-- **FastMCP HTTP**: `python http_server.py` (port 8000)
-- **Security**: Default bind is 127.0.0.1. Remote bind requires explicit env vars (see `mcp_server/server.py` docstring for details)
-- **WS connection**: Connects to engine at `SPARKBYTE_WS` (default `ws://127.0.0.1:8081`) with connection pool (`MCP_WS_CONCURRENCY`, default 4)
-- **Output cap**: `MCP_MAX_RESPONSE_BYTES` (default 60kB)
 ## Repo layout & filing rules
 
-The root is for core engine code and configs ONLY. Before creating any file, check
-`operators/README.md` for the full repo map. Quick rules: engine code -> `src/` or
-`BYTE/src/`; one-off test scripts -> `test/manual/`; helper scripts -> `scripts/`;
-docs/notes -> `operators/notes/`; agent identity docs -> `operators/agents/`;
-images/SVG/HTML -> `assets/`; zips & dead files -> `archive/`; scratch -> `tmp/`.
-Never hand-place files in `data/` or `logs/` (engine-owned runtime state).
+Root is core engine code/config only. Full map + filing rules: `operators/README.md`.
+Quick: engine code → `src/JLEngine/` or `BYTE/src/`; one-off scripts → `test/manual/`;
+helpers → `scripts/`; docs/notes → `operators/notes/`; agent docs → `operators/agents/`;
+images/SVG/HTML → `assets/`; dead files → `archive/`; scratch → `tmp/`. Never hand-place
+files in `data/` or `logs/` (engine-owned runtime).
+
+- `src/JLEngine.jl` is the module loader: it `include`s every `src/JLEngine/*.jl` in a
+  fixed order, then `src/App.jl`. Add new engine modules to that list, not ad hoc.
+- `src/App.jl` pulls in `BYTE/src/BYTE.jl` and `a2a_server.jl` by relative path. `BYTE/`
+  has its own `Project.toml` but is **not** a Pkg dependency — no separate instantiate.
+- `tests/e2e/` ("Omni Ascension") is a separate harness with its own framework/runner,
+  distinct from the `test/` unit suite. `web/` is a standalone Next.js app (own
+  `package.json`; use `npm` there, not the Julia toolchain).
+- `JL_Engine-SB.Omni/JL_Engine-SB.Omni/` is an **untracked stale duplicate** of the repo.
+  Never edit it; expect `grep -r` to return duplicate hits.
+
+## Architecture
+
+Per-turn pipeline (`src/JLEngine/Core.jl`), all before the LLM sees the message:
+
+```
+msg → SignalScorer → BehaviorStateMachine → DriftPressureSystem → RhythmEngine
+→ EmotionalAperture → StateManager advisory → shaped prompt → LLM → tool loop → reply
+```
+
+Every turn writes a `turn_snapshots` row (gait, rhythm, aperture, drift, stability). The
+behavioral vocabulary (5×4 grid, gaits, rhythm modes, aperture) is diagrammed in `README.md`.
+
+- `src/JLEngine/Core.jl` — `JLEngineCore`, `analyze_turn!`, `run_turn!`, `set_cognitive_callback!`.
+- `BYTE/src/BYTE.jl` — WebSocket server + agentic loop; `Tools.jl` — tool dispatch;
+  `Schema.jl` — tool schemas (Gemini `function_declarations`). UI is the single inlined
+  `BYTE/src/ui.html`.
+- `a2a_server.jl` — A2A (`/.well-known/agent.json`, JSON-RPC `tasks/send`); its entrypoint
+  is `run_turn!`.
+- `BYTE.jl` also serves a local control API on 8081: `GET /control/state`, `GET /control/tools`,
+  `POST /control/dispatch`, `POST /control/cancel`.
+- `mcp_server/server.py` — FastMCP bridge: read-only DB tools (`get_engine_state`,
+  `get_telemetry`, `query_memory`, `list_agents`, `list_forged_tools`, `get_knowledge`, …),
+  live-WS tools (`ask_sparkbyte`, `ask_agent_*`, `call_forged_tool`), and one write tool
+  (`write_memory`). It is not purely read-only.
+
+## Teamwork
+
+Two independent layers. Runbook, credentials, and limits for both:
+`operators/notes/OPENCODE_TEAMWORK.md`.
+
+**1. OpenCode MCP teamwork** (what an OpenCode session gets by default). `opencode.json`
+launches two local MCP servers: `sparkbyte` (read-only tool allowlist — only the 6 names
+under `tools` are enabled) and `sparkbyte-teamwork` (team/task/message board in
+`.opencode/teamwork.sqlite3`; reads SparkByte `/control/state`). The `team-lead` agent runs
+with `edit` and `bash` **denied** and may only spawn the read-only `team-researcher` /
+`team-verifier` subagents. `sparkbyte_runtime_state` needs the live engine.
+
+**2. OMO Team Mode** (`.omo/omo.jsonc` + `.omo/teams/sparkbyte-omni/config.json`). Lead
+`sisyphus` delegates to six specialist categories. Every worker goal: trace the real
+contracts from source, own only explicitly assigned disjoint files, coordinate before
+edits, report exact paths + evidence through the team mailbox, never claim a runtime action
+that didn't happen, and create no nested teams.
+
+| Member | Category | Focus |
+|---|---|---|
+| architect | `sparkbyte-architect` | Engine architecture, contracts, dependency impact |
+| runtime | `sparkbyte-runtime` | Julia/BYTE lifecycle, runtime + MCP/API behavior |
+| behavior | `sparkbyte-behavior` | SignalScorer, behavior, drift, rhythm, aperture |
+| telemetry | `sparkbyte-telemetry` | Telemetry, snapshots, persistence, broadcasts |
+| qa | `sparkbyte-qa` | Assigned-scope verification, failure paths, regressions |
+| integration | `sparkbyte-integration` | SparkByte / OpenCode / MCP / HTTP-A2A boundaries |
+
+Limits: 7 members, 500 messages/run, 60 min, 80 turns/member; ≤8 tasks/team and ≤3
+concurrent. Duplicate task titles, duplicate claims, and overlapping parent/child write
+paths are rejected; `team_fail` releases a worker's claims. Routing is DeepSeek V3.2 for
+the lead + architect/runtime/integration, Qwen3.5 Flash for behavior/telemetry/qa. OMO
+needs its V1 launcher (`operators/scripts/start-opencode-omo.ps1`) — see the runbook.
+
+## Gotchas
+
+1. `run_turn!` (in `a2a_server.jl`) is the real A2A entrypoint; `process_turn` was never a
+   symbol — don't `import` it.
+2. `sparkbyte.jl`, `src/JLEngine.jl`, and `BYTE/src/Tools.jl` force
+   `JULIA_CONDAPKG_BACKEND=Null` + `JULIA_PYTHONCALL_EXE=python`. CondaPkg will not provision
+   Python; Playwright and other deps must already exist in the system `python`.
+3. SQLite schema is created at boot in `src/App.jl:_open_memory_db` via
+   `CREATE TABLE IF NOT EXISTS` (~12 tables). Add new tables/columns there — there is no
+   migration framework.
+4. `_seed_self_context!` is destructive on every boot: it deletes `memory` rows tagged
+   `self_tree`/`self_src` and runs `DELETE FROM agents`, then re-seeds. Don't treat those
+   as durable.
+5. Env vars are read lazily through functions (e.g. `_a2a_port()` in `a2a_server.jl`), so the
+   `.env` loaded in `sparkbyte.jl` takes effect; constants compiled in `Backends.jl` are read
+   at compile time.
+6. `src/Autopilot.jl` exists and documents `SPARKBYTE_AUTOPILOT_SECONDS`, but it is **not
+   `include`d anywhere** — autopilot is not wired into `app_main`. The only background loop
+   that actually runs is Julian (`_start_julian_autonomous_loop!`, gated by
+   `JULIAN_AUTONOMOUS_SECONDS > 0`).
+7. Forge is live and irreversible: `forge_new_tool` `include_string`s Julia into `Main.BYTE`
+   and persists to `dynamic_tools.jl`. There is no un-forge — edit the file and restart. The
+   runtime registry (`dynamic_tools_registry.json`) and the SQLite `tools` table can diverge.
+8. MCP security: sandboxed paths must resolve under the repo root or `$HOME`
+   (`MCP_ALLOW_EXTERNAL_PATHS=1` disables); non-loopback bind requires
+   `MCP_BIND_ACK=I_understand_no_builtin_auth` + `MCP_AUTH_TOKEN`; `SPARKBYTE_WS` must be
+   loopback unless `MCP_ALLOW_REMOTE_WS=1`.
+9. `health_check.jl` runs on every boot and writes `health_check.log`; a non-empty report is
+   informational, not a boot failure.
+10. Gitignored runtime state, regenerated at boot: `*.db`, `*.jsonl`, `*.log`,
+    `dynamic_tools.jl`, `dynamic_tools_registry.json`, `Manifest.toml`, `_mcp_inspect/`,
+    `hunts/`, `.env` (see `.gitignore`).
+
+## Environment
+
+Copy `.env.example` → `.env` (gitignored) before booting.
+
+| Variable | Default | Notes |
+|---|---|---|
+| `SPARKBYTE_HOST` / `SPARKBYTE_PORT` | 127.0.0.1 / 8081 | WebSocket + HTTP UI + control API |
+| `SPARKBYTE_ROOT` | auto-detect | Must contain `data/agents/Agents.mpf.json` |
+| `SPARKBYTE_STATE_DIR` | `<root>/data` | Override data dir |
+| `SPARKBYTE_LAUNCH_BROWSER` | 1 | Set `0` to skip opening a browser on boot |
+| `A2A_HOST` / `A2A_PORT` | 127.0.0.1 / 8082 | A2A protocol |
+| `A2A_API_KEY` | — | Required when A2A is exposed beyond localhost |
+| `OPENROUTER_API_KEY` | — | Primary provider (also `OPENAI_`, `GEMINI_`, `XAI_`, `CEREBRAS_`, `OLLAMA_BASE_URL`) |
+| `JULIAN_AUTONOMOUS_SECONDS` | 0 | Julian autonomy interval; 0 = off |
+| `SPARKBYTE_AUTOPILOT_SECONDS` | 0 | Documented but currently inert (see Gotcha 6) |
+| `SPARKBYTE_TOOL_FAILURE_THRESHOLD` | 3 | Auto-quarantine a forged tool after N dispatch failures |
+
+## Agent system (MPF)
+
+Agents are registered in `data/agents/Agents.mpf.json`, each pointing at a "fat" JSON profile.
+Switch in the UI with `/gear <AgentName>` or in code with `set_agent!`. Built-ins: SparkByte
+(quirky/creative, default), Slappy, The Gremlin, Temporal, Supervisor.

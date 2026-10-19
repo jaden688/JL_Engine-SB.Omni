@@ -71,17 +71,21 @@ function set_cognitive_callback!(engine::JLEngineCore, fn)
 end
 
 function set_agent!(engine::JLEngineCore, agent_name::AbstractString)
-    selected_name = haskey(engine.mpf_profiles, agent_name) ? String(agent_name) : engine.config.default_agent_name
+    # Never silently fall back to SparkByte when an explicit agent is unknown.
+    selected_name = String(agent_name)
     profile = get(engine.mpf_profiles, selected_name, nothing)
     profile === nothing && return false
+
+    agent_path = resolve_path(engine.config.root_dir, joinpath(engine.config.agents_dir, profile.agent_file))
+    isfile(agent_path) || return false
+    loaded_profile = load_agent_file(agent_path)
+    isempty(loaded_profile) && return false
 
     engine.current_agent_name = selected_name
     engine.current_agent_file = profile.agent_file
     engine.agent_state["emotion"] = nothing
     engine.agent_state["emotion_meta"] = nothing
-
-    agent_path = resolve_path(engine.config.root_dir, joinpath(engine.config.agents_dir, profile.agent_file))
-    engine.current_agent_data = isfile(agent_path) ? load_agent_file(agent_path) : Dict{String, Any}()
+    engine.current_agent_data = loaded_profile
     set_agent_state!(engine.emotional_aperture, engine.agent_state)
     set_emotion_palette!(engine.emotional_aperture, get(engine.current_agent_data, "emotion_palette", Any[]))
     profile.drive_type !== nothing && set_drive_type!(engine.emotional_aperture, profile.drive_type)
@@ -94,7 +98,11 @@ function set_agent!(engine::JLEngineCore, agent_name::AbstractString)
 end
 
 function analyze_turn!(engine::JLEngineCore, user_message::AbstractString; agent_name=nothing, safety_on::Bool=engine.config.safety_on)
-    agent_name !== nothing && set_agent!(engine, String(agent_name))
+    # Preserve MPF emotional/rhythm/stability continuity across turns.
+    # Loading an agent is an explicit switch, not a per-turn reinitialization.
+    if agent_name !== nothing && String(agent_name) != engine.current_agent_name
+        set_agent!(engine, String(agent_name)) || error("Unknown agent: $(agent_name)")
+    end
 
     signals = score(engine.signal_scorer, user_message)
     trigger = derive_trigger(signals)

@@ -35,7 +35,7 @@
     "tags": ["analytical", "temporal", "quantum"]
   },
   "Balthazar": {
-    "agent_file": "Balth.json",
+    "agent_file": "Balthazar.json",
     "default_memory_mode": "HYBRID",
     "default_backend_id": "openrouter",
     "drive_type": null,

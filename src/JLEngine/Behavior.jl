@@ -119,7 +119,7 @@ function _coords_for_number(states::Vector{Vector{BehaviorState}}, number::Integ
             state.number == Int(number) && return (row_index - 1, col_index - 1)
         end
     end
-    return nothing
+    nothing
 end
 
 function set_state_by_coords!(machine::BehaviorStateMachine, row::Integer, col::Integer)

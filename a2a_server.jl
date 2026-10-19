@@ -1141,7 +1141,6 @@ end
 # ─────────────────────────────────────────────
 
 function _handle_request(req::HTTP.Request, db::SQLite.DB, engine_ref; public_url::AbstractString=_a2a_public_url())::HTTP.Response
-    _a2a_init_db!(db)
     path   = _canonical_a2a_path(req.target)
     method = string(req.method)
 
@@ -1151,6 +1150,8 @@ function _handle_request(req::HTTP.Request, db::SQLite.DB, engine_ref; public_ur
             JSON.json(Dict("status"=>"ok", "engine"=>"JL Engine", "version"=>A2A_VERSION,
                            "port"=>_a2a_port(), "timestamp"=>string(now(UTC)))))
     end
+
+    _a2a_init_db!(db)
 
     # ── Agent Card ──────────────────────────
     if path == "/.well-known/agent-card.json" && method == "GET"
@@ -1486,9 +1487,9 @@ function handle_public_a2a_request(req::HTTP.Request, db::SQLite.DB; engine_ref=
 
     path == "/favicon.ico" && return HTTP.Response(204)
 
-    if path == "/health" ||
-       path == "/.well-known/agent.json" ||
-       path == "/.well-known/agent-card.json" ||
+     _a2a_init_db!(db)
+     if path == "/.well-known/agent.json" ||
+         path == "/.well-known/agent-card.json" ||
        path == "/extendedAgentCard" ||
        startswith(path, "/tasks/") ||
        (path == "/" && method == "POST") ||

@@ -96,7 +96,7 @@ function _db_write_turn_snapshot(snapshot::Dict, agent::String, model::String,
 end
 
 # Store raw reasoning/thinking traces from reasoning models
-function _db_write_reasoning(context::String, reasoning::String, model::String, agent::String="SparkByte")
+function _db_write_reasoning(context::AbstractString, reasoning::AbstractString, model::AbstractString, agent::AbstractString="SparkByte")
     db = _state[:db]
     db === nothing && return
     isempty(strip(reasoning)) && return
@@ -116,7 +116,7 @@ function _db_write_tool_usage(name::String, args_json::String, result_json::Stri
     try
         SQLite.execute(db,
             "INSERT INTO tool_usage_log (timestamp, tool_name, args_json, result_json, duration_ms, agent, session_id) VALUES (?,?,?,?,?,?,?)",
-            (string(now()), name, first(args_json, 500), first(result_json, 500), elapsed_ms, agent, isdefined(@__MODULE__, :_session_id) ? string(getfield(@__MODULE__, :_session_id)) : "unknown"))
+            (string(now()), name, first(args_json, 500), first(result_json, 500), elapsed_ms, agent, isdefined(@__MODULE__, :_session_id) ? string(getfield(@__MODULE__, :_session_id)[]) : "unknown"))
         SQLite.execute(db, "UPDATE tools SET call_count = call_count + 1, last_used = ? WHERE name = ?", (string(now()), name))
         _session_event_count[] += 1
     catch e
@@ -128,14 +128,14 @@ function _db_write_web_cache(url::String, content::String)
     db = _state[:db]
     db === nothing && return
     try
-        existing = SQLite.execute(db, "SELECT id FROM web_cache WHERE url = ?", (url,)) |> DataFrame
+        existing = DBInterface.execute(db, "SELECT id FROM web_cache WHERE url = ?", (url,)) |> DataFrame
         summary = first(content, 300)
         if isempty(existing)
-            SQLite.execute(db,
+            DBInterface.execute(db,
                 "INSERT INTO web_cache (url, fetched_at, content, summary, tags) VALUES (?,?,?,?,?)",
                 (url, string(now()), first(content, 5000), summary, "browsed"))
         else
-            SQLite.execute(db,
+            DBInterface.execute(db,
                 "UPDATE web_cache SET fetched_at=?, content=?, summary=? WHERE url=?",
                 (string(now()), first(content, 5000), summary, url))
         end
@@ -420,7 +420,7 @@ function _shell_command(command::String)
         # Write to a temp .ps1 file and run with -File to avoid PowerShell -Command
         # quote/escape mangling on complex strings, multi-line code, or < > $ chars.
         tmp = tempname() * ".ps1"
-        write(tmp, command)
+        write(tmp, "\$ErrorActionPreference = 'Stop'\n" * command)
         return `powershell -NoProfile -ExecutionPolicy Bypass -NonInteractive -File $tmp`
     end
     shell = Sys.which("bash")
@@ -433,7 +433,7 @@ function _run_shell_capture(command::String)
     if Sys.iswindows()
         tmp = tempname() * ".ps1"
         try
-            write(tmp, command)
+            write(tmp, "\$ErrorActionPreference = 'Stop'\n" * command)
             out = IOBuffer()
             run(pipeline(`powershell -NoProfile -ExecutionPolicy Bypass -NonInteractive -File $tmp`,
                          stdout=out, stderr=out))
@@ -613,8 +613,8 @@ const _JULIA_SQLITE_PREAMBLE = raw"""
 import SQLite, DataFrames, Dates, JSON, Statistics
 function query_db(db::SQLite.DB, sql::String, params=())
     isempty(params) ?
-        SQLite.execute(db, sql) |> DataFrames.DataFrame :
-        SQLite.execute(db, sql, params) |> DataFrames.DataFrame
+        SQLite.DBInterface.execute(db, sql) |> DataFrames.DataFrame :
+        SQLite.DBInterface.execute(db, sql, params) |> DataFrames.DataFrame
 end
 # ─────────────────────────────────────────────────────────────────────────────
 """
@@ -927,21 +927,25 @@ function tool_forge_new_tool(args)
         # 2.5. JET deep-check (soft dep). If JET.jl is loaded, run abstract
         # interpretation against the new function for a Dict{String,Any} arg.
         # Reports type errors, undef vars, dispatch failures the parser misses.
-        # Skipped silently if JET isn't available — never fails the forge for
-        # warnings, only logs.
-        try
-            jet_mod = isdefined(@__MODULE__, :JET) ? getfield(@__MODULE__, :JET) :
-                      (Base.find_package("JET") !== nothing ? Base.require(Base.PkgId(Base.UUID("c3a54625-cd67-489e-a8e7-0a5a0ff4e31b"), "JET")) : nothing)
-            if jet_mod !== nothing
+        # ADVISORY, not a hard gate: JET false-positives heavily on dynamic
+        # Dict{String,Any} code, so a hard reject would block legitimate forges.
+        # The skip is LOGGED (not silent) so the operator always knows whether
+        # static analysis actually ran.
+        jet_mod = isdefined(@__MODULE__, :JET) ? getfield(@__MODULE__, :JET) :
+                  (Base.find_package("JET") !== nothing ? Base.require(Base.PkgId(Base.UUID("c3a54625-cd67-489e-a8e7-0a5a0ff4e31b"), "JET")) : nothing)
+        if jet_mod === nothing
+            @info "Forge static check skipped — JET.jl not installed" tool=name
+        else
+            try
                 fn = getfield(@__MODULE__, fn_sym)
                 rep = Base.invokelatest(jet_mod.report_call, fn, (Dict{String,Any},))
                 jet_report = string(rep)
                 if occursin(r"\d+ possible error"i, jet_report)
                     @warn "Forged tool `$name` has JET-detected issues" report=first(jet_report, 800)
                 end
+            catch e
+                @warn "JET check errored — forge continues" tool=name exception=e
             end
-        catch e
-            @debug "JET check skipped" exception=e
         end
 
         # 3. Register in TOOL_MAP with invokelatest wrapper for Julia 1.12 world age compliance
@@ -1141,14 +1145,24 @@ end
 function tool_browse_url(args)
     ctx = _state[:browser_context]
     ctx === nothing && return Dict("error" => "Browser not initialized.")
+    page = nothing
     try
         page = ctx.new_page()
-        page.goto(string(args["url"]), wait_until="networkidle")
+        page.goto(string(args["url"]), wait_until="domcontentloaded", timeout=30000)
         text = pyconvert(String, page.evaluate("() => document.body.innerText"))
-        page.close()
         @async try; _db_write_web_cache(string(args["url"]), text); catch e; @warn "Web cache write failed" exception=(e, catch_backtrace()); end
-        Dict("content" => first(text, 5000))
-    catch e Dict("error" => string(e)) end
+        return Dict("content" => first(text, 5000))
+    catch e
+        return Dict("error" => string(e))
+    finally
+        if page !== nothing
+            try
+                page.close()
+            catch err
+                @warn "Failed to close browser tool page" exception=(err, catch_backtrace())
+            end
+        end
+    end
 end
 
 # --- Memory ---
@@ -1171,9 +1185,9 @@ function tool_recall(args)
 
     if mode == "behavior_states"
         rows = isempty(q) ?
-            SQLite.execute(db,
+            DBInterface.execute(db,
                 "SELECT state_id, name, intensity, control, expressiveness, pacing, tone_bias, memory_strictness FROM behavior_states ORDER BY intensity, control") |> DataFrame :
-            SQLite.execute(db,
+            DBInterface.execute(db,
                 "SELECT state_id, name, intensity, control, expressiveness, pacing, tone_bias, memory_strictness FROM behavior_states WHERE name LIKE ? OR tone_bias LIKE ? OR pacing LIKE ? ORDER BY intensity, control",
                 (pq, pq, pq)) |> DataFrame
         isempty(rows) && return Dict("result" => "No behavior states found.")
@@ -1183,9 +1197,9 @@ function tool_recall(args)
 
     elseif mode == "agents"
         rows = isempty(q) ?
-            SQLite.execute(db,
+            DBInterface.execute(db,
                 "SELECT name, description, tone, boot_prompt, active FROM agents ORDER BY active DESC, name") |> DataFrame :
-            SQLite.execute(db,
+            DBInterface.execute(db,
                 "SELECT name, description, tone, boot_prompt, active FROM agents WHERE name LIKE ? OR description LIKE ? OR tone LIKE ? ORDER BY active DESC, name",
                 (pq, pq, pq)) |> DataFrame
         isempty(rows) && return Dict("result" => "No agents found.")
@@ -1195,9 +1209,9 @@ function tool_recall(args)
 
     elseif mode == "knowledge"
         rows = isempty(q) ?
-            SQLite.execute(db,
+            DBInterface.execute(db,
                 "SELECT domain, topic, content FROM knowledge ORDER BY domain, topic LIMIT 200") |> DataFrame :
-            SQLite.execute(db,
+            DBInterface.execute(db,
                 "SELECT domain, topic, content FROM knowledge WHERE domain LIKE ? OR topic LIKE ? OR content LIKE ? ORDER BY domain, topic LIMIT 200",
                 (pq, pq, pq)) |> DataFrame
         isempty(rows) && return Dict("result" => "No knowledge entries found for: $q")
@@ -1206,9 +1220,9 @@ function tool_recall(args)
 
     elseif mode == "tools"
         rows = isempty(q) ?
-            SQLite.execute(db,
+            DBInterface.execute(db,
                 "SELECT name, description, is_dynamic, call_count, last_used FROM tools ORDER BY is_dynamic DESC, call_count DESC") |> DataFrame :
-            SQLite.execute(db,
+            DBInterface.execute(db,
                 "SELECT name, description, is_dynamic, call_count, last_used FROM tools WHERE name LIKE ? OR description LIKE ? ORDER BY is_dynamic DESC, call_count DESC",
                 (pq, pq)) |> DataFrame
         isempty(rows) && return Dict("result" => "No tools indexed yet.")
@@ -1218,9 +1232,9 @@ function tool_recall(args)
 
     elseif mode == "telemetry"
         rows = isempty(q) ?
-            SQLite.execute(db,
+            DBInterface.execute(db,
                 "SELECT timestamp, event, agent, model, data_json FROM telemetry ORDER BY id DESC LIMIT 50") |> DataFrame :
-            SQLite.execute(db,
+            DBInterface.execute(db,
                 "SELECT timestamp, event, agent, model, data_json FROM telemetry WHERE event LIKE ? OR agent LIKE ? OR model LIKE ? ORDER BY id DESC LIMIT 50",
                 (pq, pq, pq)) |> DataFrame
         isempty(rows) && return Dict("result" => "No telemetry.")
@@ -1229,9 +1243,9 @@ function tool_recall(args)
 
     elseif mode == "thoughts"
         rows = isempty(q) ?
-            SQLite.execute(db,
+            DBInterface.execute(db,
                 "SELECT timestamp, agent, type, model, thought FROM thoughts ORDER BY id DESC LIMIT 20") |> DataFrame :
-            SQLite.execute(db,
+            DBInterface.execute(db,
                 "SELECT timestamp, agent, type, model, thought FROM thoughts WHERE thought LIKE ? OR type LIKE ? OR agent LIKE ? ORDER BY id DESC LIMIT 20",
                 (pq, pq, pq)) |> DataFrame
         isempty(rows) && return Dict("result" => "No thoughts found.")
@@ -1239,7 +1253,7 @@ function tool_recall(args)
         return Dict("result" => join(lines, "\n"), "count" => nrow(rows))
 
     else  # default: memory full-text search
-        rows = SQLite.execute(db,
+        rows = DBInterface.execute(db,
             "SELECT tag, key, content FROM memory WHERE content LIKE ? OR tag LIKE ? OR key LIKE ?",
             ("%$q%", "%$q%", "%$q%")) |> DataFrame
         return Dict("result" => isempty(rows) ? "None." :
@@ -1625,9 +1639,10 @@ function tool_playwright_interact(args)
     url     = string(get(args, "url", ""))
     actions = get(args, "actions", Any[])
     results = Any[]
+    page = nothing
     try
         page = ctx.new_page()
-        isempty(url) || page.goto(url, wait_until="networkidle")
+        isempty(url) || page.goto(url, wait_until="domcontentloaded", timeout=30000)
         for action in actions
             atype    = string(get(action, "type", ""))
             selector = string(get(action, "selector", ""))
@@ -1635,7 +1650,7 @@ function tool_playwright_interact(args)
             timeout  = Int(get(action, "timeout_ms", 5000))
             try
                 if atype == "goto"
-                    page.goto(value, wait_until="networkidle")
+                    page.goto(value, wait_until="domcontentloaded", timeout=timeout)
                     push!(results, Dict("type" => "goto", "url" => value, "ok" => true))
                 elseif atype == "click"
                     page.click(selector, timeout=timeout)
@@ -1675,10 +1690,17 @@ function tool_playwright_interact(args)
                 push!(results, Dict("type" => atype, "ok" => false, "error" => first(string(e), 300)))
             end
         end
-        page.close()
         Dict("results" => results, "url" => url, "action_count" => length(results))
     catch e
         Dict("error" => string(e))
+    finally
+        if page !== nothing
+            try
+                page.close()
+            catch err
+                @warn "Failed to close browser interaction page" exception=(err, catch_backtrace())
+            end
+        end
     end
 end
 

@@ -57,6 +57,11 @@ end
 
 function _open_memory_db(root::String)
     db = SQLite.DB(joinpath(state_root(root), "sparkbyte_memory.db"))
+    SQLite.execute(db, "PRAGMA journal_mode=WAL;")
+    SQLite.execute(db, "PRAGMA busy_timeout=5000;")
+    SQLite.execute(db, "PRAGMA synchronous=NORMAL;")
+    init_config_table!(db)
+    init_model_catalog_table!(db)
     SQLite.execute(db, "CREATE TABLE IF NOT EXISTS memory (id INTEGER PRIMARY KEY, timestamp TEXT, tag TEXT, key TEXT, content TEXT)")
     SQLite.execute(db, """CREATE TABLE IF NOT EXISTS tools (
         id INTEGER PRIMARY KEY, name TEXT UNIQUE, source TEXT, description TEXT,
@@ -88,6 +93,16 @@ function _open_memory_db(root::String)
         id INTEGER PRIMARY KEY, timestamp TEXT, session_id TEXT, event TEXT,
         turn_number INTEGER DEFAULT 0, model TEXT DEFAULT '', agent TEXT DEFAULT '',
         data_json TEXT)""")
+    SQLite.execute(db, """CREATE TABLE IF NOT EXISTS conversation_turns (
+        id INTEGER PRIMARY KEY,
+        timestamp TEXT,
+        session_id TEXT,
+        turn_number INTEGER,
+        agent TEXT,
+        model TEXT,
+        user_text TEXT,
+        assistant_text TEXT,
+        snapshot_json TEXT)""")
     SQLite.execute(db, """CREATE TABLE IF NOT EXISTS turn_snapshots (
         id INTEGER PRIMARY KEY,
         timestamp TEXT,
@@ -117,19 +132,36 @@ function _open_memory_db(root::String)
     return db
 end
 
+# Close dependents before the Playwright driver, including partial startup.
+function _close_browser_stack(stack)
+    for (label, resource, method) in (
+        ("browser context", stack.browser_context, :close),
+        ("browser", stack.browser, :close),
+        ("Playwright", stack.pw_instance, :stop),
+    )
+        resource === nothing && continue
+        try
+            getproperty(resource, method)()
+        catch err
+            @warn "Failed to close $label cleanly" exception=(err, catch_backtrace())
+        end
+    end
+    return nothing
+end
+
 function _start_browser_context()
+    pw_instance = browser = browser_context = nothing
     try
-        pyimport("playwright.sync_api")
-    catch e
-        @warn "Browser stack unavailable — Playwright not installed (`python -m playwright install`). browse_url is disabled until Python deps are present." exception=(e, catch_backtrace())
+        sync_playwright = pyimport("playwright.sync_api").sync_playwright
+        pw_instance = sync_playwright().start()
+        browser = pw_instance.chromium.launch(headless=_looks_true(get(ENV, "SPARKBYTE_BROWSER_HEADLESS", "0")))
+        browser_context = browser.new_context()
+        return (; pw_instance, browser, browser_context)
+    catch err
+        _close_browser_stack((; pw_instance, browser, browser_context))
+        @warn "Browser stack unavailable; browser tools are disabled." exception=(err, catch_backtrace())
         return (; pw_instance=nothing, browser=nothing, browser_context=nothing)
     end
-    println("👁️  Initializing Web Eyes...")
-    sync_playwright = pyimport("playwright.sync_api").sync_playwright
-    pw_instance = sync_playwright().__enter__()
-    browser = pw_instance.chromium.launch(headless=true)
-    browser_context = browser.new_context()
-    return (; pw_instance, browser, browser_context)
 end
 
 function _seed_self_context!(db::SQLite.DB, root::String)
@@ -350,17 +382,18 @@ function _seed_self_context!(db::SQLite.DB, root::String)
     println("✅ Self-context loaded: $(length(tree)) files, $(length(key_files)) sources, engine state fully indexed.")
 end
 
-function _build_engine(root::String)
+function _build_engine(root::String, config::Union{Nothing, EngineConfig}=nothing)
     println("⚙️  Booting JL Engine Core...")
-    return JLEngineCore(EngineConfig(
+    cfg = config !== nothing ? config : EngineConfig(
         root_dir             = joinpath(root, "data"),
         master_file          = "JLframe_Engine_Framework.json",
         behavior_states_file = "behavior_states.json",
-        signal_lexicon_file   = "signal_lexicon.json",
+        signal_lexicon_file  = "signal_lexicon.json",
         mpf_registry_file    = "agents/Agents.mpf.json",
-        agents_dir         = "agents",
-        default_agent_name = "SparkByte",
-    ))
+        agents_dir           = "agents",
+        default_agent_name   = "SparkByte",
+    )
+    return JLEngineCore(cfg)
 end
 
 function _env_port()
@@ -418,34 +451,38 @@ function app_main(; host::String=get(ENV, "SPARKBYTE_HOST", DEFAULT_HOST),
     _sync_julian_env!(root)
 
     db = _open_memory_db(root)
+    config = load_config(db, joinpath(root, ".env"); root_dir=joinpath(root, "data"))
     browser_stack = _start_browser_context()
     BYTE.init(db, browser_stack.browser_context, root)
     _seed_self_context!(db, root)
-    engine = _build_engine(root)
+    engine = _build_engine(root, config)
     # 🔌 Wire engine cognitive hooks → live terminal broadcast
     BYTE.install_cognitive_callback!(engine)
     _start_julian_autonomous_loop!(root)
 
     atexit() do
         try
-            BYTE._db_end_session(BYTE._session_id)
+            SQLite.execute(db, "PRAGMA wal_checkpoint(TRUNCATE);")
+        catch err
+            @warn "Failed to checkpoint SQLite WAL on exit" exception=(err, catch_backtrace())
+        finally
+            try
+                SQLite.close(db)
+            catch close_err
+                @warn "Failed to close SQLite DB cleanly on exit" exception=(close_err, catch_backtrace())
+            end
+        end
+    end
+
+    atexit() do
+        try
+            BYTE._db_end_session(BYTE._session_id[])
         catch err
             @warn "Failed to close SparkByte session cleanly" exception=(err, catch_backtrace())
         end
     end
     atexit() do
-        try
-            browser_stack.browser.close()
-        catch err
-            @warn "Failed to close browser cleanly" exception=(err, catch_backtrace())
-        end
-    end
-    atexit() do
-        try
-            browser_stack.pw_instance.__exit__(nothing, nothing, nothing)
-        catch err
-            @warn "Failed to close Playwright cleanly" exception=(err, catch_backtrace())
-        end
+        _close_browser_stack(browser_stack)
     end
 
     println("⚡ SPARKBYTE LATTICE BOOTING...")
