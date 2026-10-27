@@ -5,6 +5,12 @@ from pathlib import Path
 
 from julian_metamorph import GitHubClient, JulianMetaMorph, LicenseGate, QuarryStore, SkillForge
 from julian_metamorph.models import RepoFile, RepoSnapshot
+from julian_metamorph.github_client import _guess_language
+
+
+def test_julia_sources_are_ingestible() -> None:
+    assert ".jl" in GitHubClient.DEFAULT_EXTENSIONS
+    assert _guess_language("BYTE/src/Tools.jl") == "Julia"
 
 
 class FakeGitHubClient(GitHubClient):

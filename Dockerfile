@@ -1,4 +1,4 @@
-FROM julia:1.12.1 AS base
+FROM julia:1.12.6 AS base
 
 ENV DEBIAN_FRONTEND=noninteractive \
     JULIA_CONDAPKG_BACKEND=Null \

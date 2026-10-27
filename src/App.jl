@@ -1,6 +1,6 @@
 using Dates
+using Sockets
 using JSON
-using PythonCall
 using SQLite
 
 include(joinpath(@__DIR__, "..", "BYTE", "src", "BYTE.jl"))
@@ -31,15 +31,10 @@ function runtime_root()
 end
 
 function state_root(root::String=runtime_root())
-    # Force use of local data directory to ensure we stay within the current root
-    local_data = joinpath(root, "data")
-    if isdir(local_data)
-        return local_data
-    else
-        # If no data dir exists, we should probably warn or create one, but NEVER default to the project root
-        mkpath(local_data)
-        return local_data
-    end
+    configured = strip(get(ENV, "SPARKBYTE_STATE_DIR", ""))
+    dir = isempty(configured) ? joinpath(root, "data") : configured
+    mkpath(dir)
+    return abspath(dir)
 end
 
 function _load_env!(root::String)
@@ -132,36 +127,14 @@ function _open_memory_db(root::String)
     return db
 end
 
-# Close dependents before the Playwright driver, including partial startup.
-function _close_browser_stack(stack)
-    for (label, resource, method) in (
-        ("browser context", stack.browser_context, :close),
-        ("browser", stack.browser, :close),
-        ("Playwright", stack.pw_instance, :stop),
-    )
-        resource === nothing && continue
-        try
-            getproperty(resource, method)()
-        catch err
-            @warn "Failed to close $label cleanly" exception=(err, catch_backtrace())
-        end
-    end
+# Browser automation is owned exclusively by scripts/playwright_interact.py.
+# No Playwright browser objects or driver lifecycle are embedded in Julia.
+function _close_browser_stack(::NamedTuple)
     return nothing
 end
 
 function _start_browser_context()
-    pw_instance = browser = browser_context = nothing
-    try
-        sync_playwright = pyimport("playwright.sync_api").sync_playwright
-        pw_instance = sync_playwright().start()
-        browser = pw_instance.chromium.launch(headless=_looks_true(get(ENV, "SPARKBYTE_BROWSER_HEADLESS", "0")))
-        browser_context = browser.new_context()
-        return (; pw_instance, browser, browser_context)
-    catch err
-        _close_browser_stack((; pw_instance, browser, browser_context))
-        @warn "Browser stack unavailable; browser tools are disabled." exception=(err, catch_backtrace())
-        return (; pw_instance=nothing, browser=nothing, browser_context=nothing)
-    end
+    return (; pw_instance=nothing, browser=nothing, browser_context=nothing)
 end
 
 function _seed_self_context!(db::SQLite.DB, root::String)
@@ -382,6 +355,45 @@ function _seed_self_context!(db::SQLite.DB, root::String)
     println("✅ Self-context loaded: $(length(tree)) files, $(length(key_files)) sources, engine state fully indexed.")
 end
 
+function _configure_backends_from_config!(config::EngineConfig)
+    provider = lowercase(strip(config.active_provider))
+    haskey(BACKEND_REGISTRY, provider) || throw(ArgumentError("Configured active provider is not registered: $(provider)"))
+
+    # The legacy core's backend registry is process-global. Rehydrate it from the
+    # current persisted config before constructing the engine, rather than silently
+    # falling back to the registry's compile-time model defaults.
+    ACTIVE_BACKENDS["current"] = provider
+    ACTIVE_BACKENDS["brain"] = provider
+    ACTIVE_BACKENDS["tool"] = provider
+
+    if haskey(BACKEND_REGISTRY, "openrouter")
+        openrouter = BACKEND_REGISTRY["openrouter"]
+        openrouter["endpoint"] = config.openrouter_endpoint
+        openrouter["models_endpoint"] = DEFAULT_OPENROUTER_MODELS_ENDPOINT
+        openrouter["timeout"] = config.openrouter_timeout
+        openrouter["model"] = config.current_model
+        openrouter["model_name"] = config.current_model
+        openrouter["modelName"] = config.current_model
+        openrouter["brain_model"] = config.brain_model
+        openrouter["tool_model"] = config.tool_model
+    end
+
+    if haskey(BACKEND_REGISTRY, "ollama")
+        BACKEND_REGISTRY["ollama"]["base_url"] = config.ollama_endpoint
+    end
+    if haskey(BACKEND_REGISTRY, "gemini")
+        BACKEND_REGISTRY["gemini"]["endpoint"] = config.gemini_endpoint
+    end
+
+    # Keep BYTE UI/control telemetry in sync with the persisted model at boot.
+    # Without this, the legacy global can report a stale DeepSeek model while
+    # JLEngine is actually routed through the configured OpenRouter model.
+    if isdefined(BYTE, :_set_backend_model!)
+        BYTE._set_backend_model!(config.current_model)
+    end
+    return ACTIVE_BACKENDS
+end
+
 function _build_engine(root::String, config::Union{Nothing, EngineConfig}=nothing)
     println("⚙️  Booting JL Engine Core...")
     cfg = config !== nothing ? config : EngineConfig(
@@ -443,15 +455,48 @@ function _start_julian_autonomous_loop!(root::String)
     return
 end
 
+# Check for another instance before opening SQLite, seeding state, or browsers.
+struct RuntimePortConflict <: Exception
+    service::String
+    host::String
+    port::Int
+end
+function Base.showerror(io::IO, err::RuntimePortConflict)
+    print(io, err.service, " cannot start: ", err.host, ":", err.port,
+        " is already in use. Close the existing engine before launching another copy.")
+end
+function _validate_runtime_ports(host::String, port::Int, a2a_host::String, a2a_port::Int)
+    main_address = Sockets.getaddrinfo(host)
+    a2a_address = Sockets.getaddrinfo(a2a_host)
+    main_address == a2a_address && port == a2a_port &&
+        throw(ArgumentError("SparkByte and A2A must use different ports."))
+    for (label, address, portnum, hostname) in (
+        ("SparkByte", main_address, port, host), ("A2A", a2a_address, a2a_port, a2a_host))
+        listener = try
+            Sockets.listen(address, portnum)
+        catch err
+            if err isa Base.IOError && occursin("EADDRINUSE", sprint(showerror, err))
+                throw(RuntimePortConflict(label, hostname, portnum))
+            end
+            rethrow()
+        end
+        close(listener)
+    end
+    return nothing
+end
+
 function app_main(; host::String=get(ENV, "SPARKBYTE_HOST", DEFAULT_HOST),
                     port::Int=_env_port(),
                     launch_browser::Bool=_looks_true(get(ENV, "SPARKBYTE_LAUNCH_BROWSER", "1")),
                     root::String=runtime_root())
     _load_env!(root)
     _sync_julian_env!(root)
+    _a2a_validate_public_bindings!(host, _a2a_host())
+    _validate_runtime_ports(host, port, _a2a_host(), _a2a_port())
 
     db = _open_memory_db(root)
     config = load_config(db, joinpath(root, ".env"); root_dir=joinpath(root, "data"))
+    _configure_backends_from_config!(config)
     browser_stack = _start_browser_context()
     BYTE.init(db, browser_stack.browser_context, root)
     _seed_self_context!(db, root)

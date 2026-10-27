@@ -434,6 +434,22 @@ function _notify_byte_tokens(usage::TokenUsage)
     end
 end
 
+function _chat_message_fields(message::AbstractDict)
+    raw_text = get(message, "content", "")
+    raw_reasoning = get(message, "reasoning", get(message, "reasoning_content", ""))
+    text = raw_text === nothing ? "" : string(raw_text)
+    reasoning = raw_reasoning === nothing ? "" : string(raw_reasoning)
+    raw_calls = get(message, "tool_calls", Any[])
+    calls = Dict{String,Any}[]
+    if raw_calls isa AbstractVector
+        for call in raw_calls
+            call isa AbstractDict || continue
+            push!(calls, Dict{String,Any}(string(k) => v for (k,v) in pairs(call)))
+        end
+    end
+    return text, reasoning, calls
+end
+
 function chat_completion(backend::OpenRouterBackend, req::ChatRequest)::ChatResponse
     api_key = _resolve_api_key(backend)
     isempty(api_key) && throw(ProviderAuthError("openrouter", 401, "OpenRouter API key is not set."))
@@ -479,10 +495,8 @@ function chat_completion(backend::OpenRouterBackend, req::ChatRequest)::ChatResp
     if haskey(data, "choices") && !isempty(data["choices"])
         choice = data["choices"][1]
         msg = get(choice, "message", Dict{String, Any}())
-        text = String(get(msg, "content", ""))
-        reasoning = String(get(msg, "reasoning", get(msg, "reasoning_content", "")))
-        finish_reason = String(get(choice, "finish_reason", "stop"))
-        tool_calls = Vector{Dict{String, Any}}(get(msg, "tool_calls", Dict{String, Any}[]))
+        text, reasoning, tool_calls = _chat_message_fields(msg)
+        finish_reason = string(get(choice, "finish_reason", "stop"))
         return ChatResponse(text, reasoning, req.model, "openrouter", finish_reason, usage, tool_calls, data)
     end
 

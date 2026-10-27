@@ -36,11 +36,14 @@ function audit_api_request(model::String, provider::String, endpoint::String, bo
         tag = "api_" * lpad(string(_audit_counter[]), 6, '0')
         dir = joinpath(_audit_session_root[], "transactions", tag)
         mkpath(dir)
-        write(joinpath(dir, "request.json"), body)
+        # Transaction artifacts are useful for exact request debugging, but
+        # must follow the same credential scrub as the append-only event stream.
+        safe_body = _redact_sensitive_text(body)
+        write(joinpath(dir, "request.json"), safe_body)
         append_session_event("http_request_full", Dict{String,Any}(
             "transaction"=>tag, "model"=>model, "provider"=>provider,
             "endpoint"=>endpoint, "bytes"=>ncodeunits(body),
-            "body"=>body))
+            "body"=>safe_body))
         return tag
     catch e
         @warn "Request recording failed" exception=(e, catch_backtrace())
@@ -52,10 +55,11 @@ function audit_api_response(tag::String, status::Int, body::String)
     isempty(tag) && return
     try
         dir = joinpath(_audit_session_root[], "transactions", tag)
-        write(joinpath(dir, "response.json"), body)
+        safe_body = _redact_sensitive_text(body)
+        write(joinpath(dir, "response.json"), safe_body)
         append_session_event("http_response_full", Dict{String,Any}(
             "transaction"=>tag, "status"=>status,
-            "bytes"=>ncodeunits(body), "body"=>body))
+            "bytes"=>ncodeunits(body), "body"=>safe_body))
     catch e
         @warn "Response recording failed" exception=(e, catch_backtrace())
     end

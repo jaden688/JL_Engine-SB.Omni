@@ -30,4 +30,12 @@ run_health_check()
 
 using JLEngine
 
-JLEngine.app_main()
+try
+    JLEngine.app_main()
+catch err
+    if err isa JLEngine.RuntimePortConflict
+        println(stderr, "SparkByte startup stopped: ", sprint(showerror, err))
+        exit(1)
+    end
+    rethrow()
+end

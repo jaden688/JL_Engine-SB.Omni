@@ -3,6 +3,7 @@
 # ─────────────────────────────────────────────────────────────
 .env
 .env.*
+!.env.example
 *.known-good-backup
 *.pem
 secret.mystic
@@ -40,7 +41,6 @@ dist/
 sparkbyte-sidepanel.crx
 jlense.pdf
 tools/tunnel-client/
-Manifest.toml
 *.jl.cov
 *.jl.*.cov
 *.jl.mem
@@ -118,3 +118,5 @@ tmp/
 *.jetbak
 *.jl.jetbak
 /JL_Engine-SB.Omni/
+/web/node_modules/
+/web/.next/

@@ -128,6 +128,19 @@ function _a2a_auth_required()::Bool
     return !_a2a_public_mode()
 end
 
+function _a2a_loopback_bind(host::AbstractString)::Bool
+    normalized = lowercase(strip(String(host)))
+    return normalized in ("localhost", "::1", "[::1]", "127.0.0.1") ||
+        occursin(r"^127(?:\.\d{1,3}){3}$", normalized)
+end
+
+function _a2a_validate_public_bindings!(sparkbyte_host::AbstractString, a2a_host::AbstractString)
+    (_a2a_loopback_bind(sparkbyte_host) && _a2a_loopback_bind(a2a_host)) && return nothing
+    has_credentials = !isempty(_a2a_api_key()) || !isempty(_a2a_admin_key())
+    has_credentials && return nothing
+    error("A2A is reachable through a non-loopback listener ($(sparkbyte_host), $(a2a_host)) but no A2A credentials are configured. Set A2A_API_KEY or A2A_ADMIN_KEY before exposing the service.")
+end
+
 function _a2a_request_key(req::HTTP.Request)::String
     auth = strip(HTTP.header(req, "Authorization", ""))
     if startswith(lowercase(auth), "bearer ")
@@ -855,8 +868,20 @@ has a license key on file, return that; otherwise mint one.  This lets Stripe
 retry the webhook safely without issuing multiple keys to one buyer.
 """
 function _a2a_apply_checkout_completed!(db::SQLite.DB, session::AbstractDict)::Dict{String,Any}
-    session_id = string(get(session, "id", ""))
+    session_id = strip(string(get(session, "id", "")))
     isempty(session_id) && error("checkout session missing id")
+
+    # checkout.session.completed can still be unpaid for delayed payment methods.
+    # Never issue an active license until Stripe explicitly reports a paid session.
+    payment_status = lowercase(strip(string(get(session, "payment_status", ""))))
+    if !(payment_status in ("paid", "no_payment_required"))
+        return Dict{String,Any}(
+            "pending" => true,
+            "reason" => isempty(payment_status) ? "missing payment_status" : "payment not complete",
+            "payment_status" => payment_status,
+            "session" => session_id,
+        )
+    end
 
     # If a prior delivery already minted a key for this session, reuse it.
     existing = _a2a_find_account_by_session(db, session_id)
@@ -873,6 +898,7 @@ function _a2a_apply_checkout_completed!(db::SQLite.DB, session::AbstractDict)::D
             )
             return Dict{String,Any}(
                 "api_key" => existing_key,
+                "pending" => false,
                 "reused"  => true,
                 "session" => session_id,
             )
@@ -901,6 +927,7 @@ function _a2a_apply_checkout_completed!(db::SQLite.DB, session::AbstractDict)::D
     )
     return Dict{String,Any}(
         "api_key" => new_key,
+        "pending" => false,
         "reused"  => false,
         "session" => session_id,
         "email"   => email,

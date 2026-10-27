@@ -10,6 +10,10 @@ if !isdefined(Main, :BYTE)
 end
 
 # ── Mock HTTP Stream for In-Process Handler Testing ───────────────────────────
+# Use the same agent-data root as the application, so identity checks are real.
+_control_test_engine() = JLEngine.JLEngineCore(JLEngine.EngineConfig(
+    root_dir=normpath(joinpath(@__DIR__, "..", "data"))))
+
 mutable struct MockHttpStream
     status::Int
     headers::Vector{Pair{String, String}}
@@ -50,7 +54,7 @@ end
 end
 
 @testset "Control API: GET /control/state" begin
-    engine = JLEngine.JLEngineCore()
+    engine = _control_test_engine()
     stream = MockHttpStream()
     boot_t = time() - 100.0
 
@@ -105,7 +109,7 @@ end
 end
 
 @testset "Control API: POST /control/dispatch" begin
-    engine = JLEngine.JLEngineCore()
+    engine = _control_test_engine()
 
     # 1. Validation failure: empty task
     stream_bad = MockHttpStream(JSON.json(Dict("task" => "")))
@@ -147,6 +151,24 @@ end
     @test gen_data["ok"] == true
     @test gen_data["status"] == "completed"
     @test occursin("Summarize engine status", gen_data["result"])
+    @test haskey(gen_data["telemetry"], "backend")
+    @test gen_data["telemetry"]["backend"]["provider"] == "noop"
+    @test gen_data["telemetry"]["backend"]["model"] == "noop-stub"
+    @test haskey(gen_data["telemetry"]["backend"]["usage"], "total_tokens")
+    @test gen_data["telemetry"]["backend"]["usage"]["total_tokens"] >= 0
+end
+
+@testset "Token accounting records nonzero provider usage" begin
+    before = BYTE._tokens_snapshot()
+    snap = BYTE._record_token_usage(Dict{String,Any}(
+        "prompt_tokens" => 7,
+        "completion_tokens" => 5,
+        "total_tokens" => 12,
+    ), 0)
+    @test snap["prompt"] == before["prompt"] + 7
+    @test snap["completion"] == before["completion"] + 5
+    @test snap["total"] == before["total"] + 12
+    @test snap["calls"] == before["calls"] + 1
 end
 
 @testset "Control API: POST /control/cancel" begin
@@ -173,7 +195,7 @@ end
 end
 
 @testset "Control dispatch reports local tool failures" begin
-    engine = JLEngine.JLEngineCore()
+    engine = _control_test_engine()
     stream = MockHttpStream(JSON.json(Dict("task" => "read_file", "agent" => "SparkByte")))
     BYTE._handle_control_dispatch_request(stream, engine)
     data = _response_json(stream)

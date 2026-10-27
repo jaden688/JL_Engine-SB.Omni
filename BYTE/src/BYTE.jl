@@ -21,6 +21,8 @@ include("WebulaRelations.jl")
 
 export init, serve, launch, process_message, install_cognitive_callback!
 
+const _runtime_ui_url = Ref("")
+
 # External bridge — set by the parent (App.jl) so BYTE's HTTP server can
 # delegate unknown paths to the A2A server (webhooks, welcome page, agent
 # card, JSON-RPC).  Keeps BYTE dependency-free; A2A owns its own routes.
@@ -126,6 +128,12 @@ function _backend_state_payload()
         "type" => "backend_state",
         "model" => selected,
         "provider" => _backend_provider_for(selected),
+        "model_roles" => try
+            cfg = (isdefined(Main, :JLEngine) ? Main.JLEngine : parentmodule(BYTE)).get_config_dict(; mask_secrets=true)
+            Dict(k => get(cfg,k,"") for k in ("current_model","brain_model","tool_model","reviewer_model"))
+        catch
+            Dict{String,String}()
+        end,
         "last_request_model" => _backend_last_request_model[],
         "last_request_provider" => _backend_last_request_provider[],
         "last_request_status" => _backend_last_request_status[],
@@ -375,11 +383,121 @@ function _ws_send(ws, msg::String)
 end
 _ws_send(ws, d::Dict) = _ws_send(ws, JSON.json(d))
 
+# Explicit operator terminal (Windows ConPTY). Not an autonomous agent tool.
+const _WEBULA_TERMINAL = Ref{Any}(nothing)
+const _WEBULA_TERMINAL_OWNER = Ref{Any}(nothing)
+function _webula_terminal_close()
+    p = _WEBULA_TERMINAL[]
+    _WEBULA_TERMINAL[] = nothing
+    _WEBULA_TERMINAL_OWNER[] = nothing
+    if p !== nothing
+        try
+            p.terminate()
+        catch
+        end
+    end
+    return
+end
+function _webula_terminal_open(ws)
+    Sys.iswindows() || error("ConPTY is available only on Windows in this build.")
+    _WEBULA_TERMINAL[] === nothing || _webula_terminal_close()
+    # Load PythonCall lazily; the browser and startup should not import Python at boot.
+    winpty = pyimport("winpty")
+    cwd = _webula_workspace_root(dirname(dirname(dirname(@__FILE__))))
+    proc = winpty.PtyProcess.spawn("powershell.exe -NoLogo -NoProfile",
+        cwd=cwd, dimensions=(24, 100))
+    _WEBULA_TERMINAL[] = proc
+    _WEBULA_TERMINAL_OWNER[] = ws
+    _ws_send(ws, Dict("type"=>"terminal_status","status"=>"started", "cwd"=>cwd))
+    # Blocking WinPTY reads run on a Python worker, never on Julia's event loop.
+    executor = pyimport("concurrent.futures").ThreadPoolExecutor(max_workers=1)
+    @async begin
+        try
+            while _WEBULA_TERMINAL[] === proc && _WEBULA_TERMINAL_OWNER[] === ws
+                pending = executor.submit(proc.read, 4096)
+                while !pyconvert(Bool, pending.done())
+                    sleep(0.05)
+                    if _WEBULA_TERMINAL[] !== proc || _WEBULA_TERMINAL_OWNER[] !== ws
+                        break
+                    end
+                end
+                (_WEBULA_TERMINAL[] === proc && _WEBULA_TERMINAL_OWNER[] === ws) || break
+                data = pyconvert(String,pending.result())
+                isempty(data) && continue
+                _ws_send(ws,Dict("type"=>"terminal_data","data"=>data))
+            end
+        catch e
+            try
+                _ws_send(ws,Dict("type"=>"terminal_status","status"=>"stopped",
+                    "message"=>sprint(showerror,e)))
+            catch send_err
+                @debug "Could not send Webula terminal stopped status" exception=(send_err, catch_backtrace())
+            end
+        finally
+            _WEBULA_TERMINAL[] === proc && _webula_terminal_close()
+            try
+                executor.shutdown(wait=false, cancel_futures=true)
+            catch shutdown_err
+                @debug "Webula terminal worker shutdown failed" exception=(shutdown_err, catch_backtrace())
+            end
+        end
+    end
+end
+
+
 function _project_path(root::String, relative_path::String)
     normalized = replace(strip(relative_path), "\\" => "/")
-    parts = [part for part in split(normalized, "/") if !isempty(part) && part != "."]
-    return isempty(parts) ? root : normpath(joinpath(root, parts...))
+    isempty(normalized) && error("File path required")
+    isabspath(normalized) && error("Absolute paths are not allowed in the project explorer")
+    occursin(r"^[A-Za-z]:", normalized) && error("Drive-qualified paths are not allowed")
+    parts = split(normalized, "/")
+    any(p -> p in ("..", ""), parts) && error("Invalid or parent-relative project path")
+    base = realpath(root)
+    result = normpath(joinpath(base, parts...))
+    startswith(lowercase(result), lowercase(base * string(Base.Filesystem.path_separator))) ||
+        error("File path escapes the selected root")
+    cursor=base
+    for part in parts
+        cursor=joinpath(cursor,part)
+        islink(cursor) && error("Symbolic links are not allowed in the project explorer")
+    end
+    return result
 end
+
+# Project workspace for Webula. Engine source remains separate.
+const WEBULA_ACTIVE_PROJECT = Ref("")
+const WEBULA_ENGINE_MODE = Ref(false)
+_webula_projects_home() = joinpath(homedir(), "Documents", "SparkByte Projects")
+function _webula_safe_project(name::AbstractString)
+    n = strip(String(name))
+    occursin(r"^[A-Za-z0-9][A-Za-z0-9 _.-]{0,63}$", n) ||
+        error("Project names may contain letters, numbers, spaces, dots, underscores and hyphens.")
+    n in (".", "..") && error("Invalid project name")
+    return n
+end
+function _webula_workspace_root(engine_root::String)
+    WEBULA_ENGINE_MODE[] && return engine_root
+    home = _webula_projects_home()
+    mkpath(home)
+    selected = WEBULA_ACTIVE_PROJECT[]
+    if isempty(selected)
+        selected = "My First Project"
+        WEBULA_ACTIVE_PROJECT[] = selected
+    end
+    project = joinpath(home, _webula_safe_project(selected))
+    mkpath(project)
+    ENV["SPARKBYTE_ACTIVE_PROJECT_ROOT"] = project
+    return project
+end
+function _webula_project_state(ws, engine_root::String)
+    home = _webula_projects_home()
+    mkpath(home)
+    projects = sort([n for n in readdir(home) if isdir(joinpath(home,n)) && !islink(joinpath(home,n))])
+    _ws_send(ws, Dict("type"=>"webula_project_state", "projects"=>projects,
+        "selected"=>WEBULA_ACTIVE_PROJECT[], "engine_mode"=>WEBULA_ENGINE_MODE[],
+        "root"=>_webula_workspace_root(engine_root)))
+end
+
 
 function _ollama_openai_endpoint()
     explicit = strip(get(ENV, "OLLAMA_OPENAI_ENDPOINT", ""))
@@ -392,7 +510,7 @@ end
 function _send_tool_start(ws, name::String)
     _ws_send(ws, Dict("type"=>"tool_start", "name"=>name))
 end
-function _send_tool_done(ws, name::String, res::Dict, elapsed_ms::Int)
+function _send_tool_done(ws, name::String, res::AbstractDict, elapsed_ms::Int)
     # Build a short human-readable result preview
     preview = if haskey(res, "error")
         "❌ $(first(string(res["error"]), 120))"
@@ -741,11 +859,40 @@ Handle builder panel commands: list_tree, read_file, write_file, execute.
 """
 function _handle_builder_cmd(ws, p)
     cmd  = get(p, "cmd", "")
-    root = dirname(dirname(dirname(@__FILE__)))  # BYTE/src/ -> BYTE/ -> project root
+    engine_root = dirname(dirname(dirname(@__FILE__)))  # immutable engine location
+    root = _webula_workspace_root(engine_root)
 
     try
     log_builder_cmd(cmd, get(p, "path", get(p, "old_path", "")))
-    if cmd == "parse_dependencies"
+    if cmd == "project_list"
+        _webula_project_state(ws, engine_root)
+    elseif cmd == "project_create"
+        name = _webula_safe_project(string(get(p,"name","")))
+        home = _webula_projects_home()
+        mkpath(home)
+        dest = joinpath(home,name)
+        ispath(dest) && error("Project already exists")
+        mkdir(dest)
+        WEBULA_ACTIVE_PROJECT[] = name
+        WEBULA_ENGINE_MODE[] = false
+        root = _webula_workspace_root(engine_root)
+        _webula_project_state(ws, engine_root)
+        _handle_builder_cmd(ws, Dict("cmd"=>"list_tree"))
+    elseif cmd == "project_select"
+        name = _webula_safe_project(string(get(p,"name","")))
+        dest = joinpath(_webula_projects_home(),name)
+        isdir(dest) && !islink(dest) || error("Unknown or unsafe project")
+        WEBULA_ACTIVE_PROJECT[] = name
+        WEBULA_ENGINE_MODE[] = false
+        root = _webula_workspace_root(engine_root)
+        _webula_project_state(ws, engine_root)
+        _handle_builder_cmd(ws, Dict("cmd"=>"list_tree"))
+    elseif cmd == "project_engine"
+        WEBULA_ENGINE_MODE[] = true
+        root = engine_root
+        _webula_project_state(ws, engine_root)
+        _handle_builder_cmd(ws, Dict("cmd"=>"list_tree"))
+    elseif cmd == "parse_dependencies"
         result = _webula_scan_dependencies(root)
         _ws_send(ws, JSON.json(result))
     elseif cmd == "webula_load_links"
@@ -790,6 +937,7 @@ function _handle_builder_cmd(ws, p)
         _ws_send(ws, JSON.json(Dict("type"=>"builder_file", "content"=>content)))
 
     elseif cmd == "write_file"
+        WEBULA_ENGINE_MODE[] && error("Engine Files are read-only in Webula project mode")
         path    = get(p, "path", "")
         content = get(p, "content", "")
         full    = _project_path(root, path)
@@ -815,6 +963,7 @@ function _handle_builder_cmd(ws, p)
         _ws_send(ws, JSON.json(Dict("type"=>"builder_output", "output"=>result)))
 
     elseif cmd == "create_file"
+        WEBULA_ENGINE_MODE[] && error("Engine Files are read-only in Webula project mode")
         path = get(p, "path", "")
         full = _project_path(root, path)
         mkpath(dirname(full))
@@ -823,6 +972,7 @@ function _handle_builder_cmd(ws, p)
         _handle_builder_cmd(ws, Dict("cmd"=>"list_tree"))
 
     elseif cmd == "create_dir"
+        WEBULA_ENGINE_MODE[] && error("Engine Files are read-only in Webula project mode")
         path = get(p, "path", "")
         full = _project_path(root, path)
         mkpath(full)
@@ -830,6 +980,7 @@ function _handle_builder_cmd(ws, p)
         _handle_builder_cmd(ws, Dict("cmd"=>"list_tree"))
 
     elseif cmd == "delete_path"
+        WEBULA_ENGINE_MODE[] && error("Engine Files are read-only in Webula project mode")
         path = get(p, "path", "")
         full = _project_path(root, path)
         try
@@ -841,6 +992,7 @@ function _handle_builder_cmd(ws, p)
         _handle_builder_cmd(ws, Dict("cmd"=>"list_tree"))
 
     elseif cmd == "rename_path"
+        WEBULA_ENGINE_MODE[] && error("Engine Files are read-only in Webula project mode")
         old_path = get(p, "old_path", "")
         new_path = get(p, "new_path", "")
         old_full = _project_path(root, old_path)
@@ -887,7 +1039,7 @@ function _handle_builder_cmd(ws, p)
         _ws_send(ws, JSON.json(Dict("type"=>"terminal_output", "output"=>result)))
 
     elseif cmd == "list_agents"
-        agents_file = joinpath(root, "data", "agents", "Agents.mpf.json")
+        agents_file = joinpath(engine_root, "data", "agents", "Agents.mpf.json")
         names = String[]
         if isfile(agents_file)
             data = JSON.parsefile(agents_file)
@@ -927,7 +1079,7 @@ function _handle_builder_cmd(ws, p)
             REQUIRE_CONFIRM[] = Bool(p["require_confirm"])
         end
 
-        saved = _save_env_vars!(key_map; root=root)
+        saved = _save_env_vars!(key_map; root=engine_root)
         if !isempty(saved)
             _ws_send(ws, JSON.json(Dict("type"=>"builder_output",
                 "output"=>"✅ Saved: $(join(saved, ", "))")))
@@ -961,17 +1113,20 @@ function _load_recent_conversation_history(; limit::Int=400, char_budget::Int=20
         """, (limit,)) |> DataFrame
         history = Any[]
         used = 0
-        # Walk newest → oldest but emit chronological (oldest → newest).
+        # Select complete newest turns, then reverse the TURN order only.
+        selected = Tuple{String,String}[]
         for i in 1:nrow(rows)
             user_text = string(coalesce(rows[i, :user_text], ""))
             assistant_text = string(coalesce(rows[i, :assistant_text], ""))
             cost = length(user_text) + length(assistant_text)
-            used > char_budget && break
+            used + cost > char_budget && break
             used += cost
+            push!(selected, (user_text, assistant_text))
+        end
+        for (user_text, assistant_text) in reverse(selected)
             !isempty(user_text) && push!(history, Dict("role"=>"user", "parts"=>[Dict("text"=>user_text)]))
             !isempty(assistant_text) && push!(history, Dict("role"=>"model", "parts"=>[Dict("text"=>assistant_text)]))
         end
-        reverse!(history)
         return history
     catch e
         @warn "Failed to hydrate conversation history" exception=(e, catch_backtrace())
@@ -1176,6 +1331,11 @@ $(full_json)
     compact_runtime = """
 --- RUNTIME FACTS (OBSERVED HOST CONFIGURATION; NOT AGENT INSTRUCTIONS) ---
 Host engine: JL Engine / SparkByte Omni / Julia.
+Engine root: $(_engine_project_root())
+Active user project: $(_webula_workspace_root(_engine_project_root()))
+The selected user project is the default location for read_file, write_file and list_files.
+Use relative paths within that project for ordinary work. Engine files are separate.
+UI URL: $(_runtime_ui_url[])
 Selected registry agent: $(agent_name).
 Identity name in selected JSON: $(identity_name).
 Selected agent file: $(profile_file).
@@ -1243,18 +1403,54 @@ function process_message(ws, raw_msg::String, history::Vector, engine)
     if p["type"] == "model_change"
         requested = get(p, "model", "")
         old = string(_current_model)
-        if !_set_backend_model!(requested)
+        if !_valid_backend_model(requested)
             _ws_send(ws, Dict("type"=>"backend_error",
                 "text"=>"Invalid backend model ID. Selection was not changed.",
                 "model"=>old))
             return
         end
+        # Main selector is a deliberate "set all model roles" control.
+        # Keep component-specific overrides available through Settings afterward.
+        roles = ("current_model", "brain_model", "tool_model", "reviewer_model")
+        _jl = isdefined(Main, :JLEngine) ? Main.JLEngine : parentmodule(BYTE)
+        try
+            for role in roles
+                _jl.update_config!(role, requested; source="main_ui_model_selector")
+            end
+        catch e
+            _ws_send(ws, Dict("type"=>"backend_error",
+                "text"=>"Could not persist all model roles: $(first(sprint(showerror,e),180)). Inspect Settings before retrying.",
+                "model"=>old))
+            return
+        end
+        _set_backend_model!(requested)
         log_model_change(old, _current_model)
         log_cognitive_api(_current_model, "switch", "Model changed from $old")
         log_ws_message_out(_backend_state_payload())
         return
     elseif p["type"] == "backend_get"
         _ws_send(ws, _backend_state_payload())
+        return
+    elseif p["type"] == "tools_list"
+        # Live tool registry: real schemas from TOOLS_SCHEMA + live TOOL_MAP keys.
+        live = try
+            sort(collect(keys(TOOL_MAP)))
+        catch
+            String[]
+        end
+        schemas = try
+            [Dict("name" => string(get(fd, "name", "?")),
+                  "description" => first(string(get(fd, "description", "")), 220))
+             for fd in TOOLS_SCHEMA[1]["function_declarations"]]
+        catch
+            Dict{String,String}[]
+        end
+        _ws_send(ws, JSON.json(Dict(
+            "type" => "tools_list",
+            "tools" => schemas,
+            "live"  => live,
+            "count" => length(live),
+        )))
         return
     end
 
@@ -1303,6 +1499,39 @@ function process_message(ws, raw_msg::String, history::Vector, engine)
                   "loop_iter"=>coalesce(r[i,:turn_number],0)) for i in 1:nrow(r)]
         catch e; Dict{String,Any}[]; end
         _ws_send(ws, JSON.json(Dict("type"=>"session_turns", "session_id"=>sid, "turns"=>turns)))
+        return
+    end
+
+    # --- Explicit operator terminal session ---
+    if p["type"] == "terminal_open"
+        try
+            _webula_terminal_open(ws)
+        catch e
+            _ws_send(ws,Dict("type"=>"terminal_status","status"=>"error",
+                "message"=>sprint(showerror,e)))
+        end
+        return
+    elseif p["type"] == "terminal_input"
+        if _WEBULA_TERMINAL[] !== nothing && _WEBULA_TERMINAL_OWNER[] === ws
+            _WEBULA_TERMINAL[].write(string(get(p,"data","")))
+        end
+        return
+    elseif p["type"] == "terminal_resize"
+        if _WEBULA_TERMINAL[] !== nothing && _WEBULA_TERMINAL_OWNER[] === ws
+            rows = clamp(Int(get(p,"rows",24)), 10,100)
+            cols = clamp(Int(get(p,"cols",100)), 25,300)
+            try
+                _WEBULA_TERMINAL[].setwinsize(rows, cols)
+            catch resize_err
+                @debug "Webula terminal resize failed" rows cols exception=(resize_err, catch_backtrace())
+            end
+        end
+        return
+    elseif p["type"] == "terminal_close"
+        if _WEBULA_TERMINAL_OWNER[] === ws
+            _webula_terminal_close()
+        end
+        _ws_send(ws,Dict("type"=>"terminal_status","status"=>"closed"))
         return
     end
 
@@ -2188,6 +2417,17 @@ function _handle_control_tools_request(stream)
     return
 end
 
+function _control_direct_tool_candidate(task_desc::AbstractString)
+    task_lower = lowercase(task_desc)
+    for tool_name in keys(TOOL_MAP)
+        tool_lower = lowercase(tool_name)
+        if startswith(task_lower, tool_lower) || occursin("run tool $tool_lower", task_lower)
+            return tool_name
+        end
+    end
+    return nothing
+end
+
 function _handle_control_dispatch_request(stream, engine)
     body_bytes = try
         read(stream)
@@ -2200,16 +2440,46 @@ function _handle_control_dispatch_request(stream, engine)
         JSON.parse(body_str)
     catch err
         @warn "Failed to parse dispatch JSON" exception=err
-        Dict{String, Any}()
+        return _http_json_response(stream, 400,
+            Dict("ok"=>false, "error"=>"Request body must be valid JSON"))
     end
 
-    task_desc = strip(get(payload, "task", ""))
+    payload isa AbstractDict || return _http_json_response(stream, 400,
+        Dict("ok"=>false, "error"=>"Request body must be a JSON object"))
+
+    raw_task = get(payload, "task", "")
+    raw_task isa AbstractString || return _http_json_response(stream, 400,
+        Dict("ok"=>false, "error"=>"Field 'task' must be a string"))
+    task_desc = strip(raw_task)
     if isempty(task_desc)
         return _http_json_response(stream, 400, Dict("ok"=>false, "error"=>"Field 'task' is required and cannot be empty"))
     end
 
-    agent_name = get(payload, "agent", (engine !== nothing && hasfield(typeof(engine), :current_agent_name)) ? string(engine.current_agent_name) : "SparkByte")
-    timeout_s = Float64(get(payload, "timeout_s", 120))
+    default_agent = (engine !== nothing && hasfield(typeof(engine), :current_agent_name)) ?
+        string(engine.current_agent_name) : "SparkByte"
+    raw_agent = get(payload, "agent", default_agent)
+    raw_agent isa AbstractString || return _http_json_response(stream, 400,
+        Dict("ok"=>false, "error"=>"Field 'agent' must be a non-empty string"))
+    agent_name = String(strip(raw_agent))
+    isempty(agent_name) && return _http_json_response(stream, 400,
+        Dict("ok"=>false, "error"=>"Field 'agent' must be a non-empty string"))
+    if engine !== nothing && hasfield(typeof(engine), :mpf_profiles) &&
+       !haskey(engine.mpf_profiles, agent_name)
+        return _http_json_response(stream, 400,
+            Dict("ok"=>false, "error"=>"Unknown agent: $agent_name"))
+    end
+
+    raw_timeout = get(payload, "timeout_s", 120)
+    (raw_timeout isa Real && !(raw_timeout isa Bool)) ||
+        return _http_json_response(stream, 400,
+            Dict("ok"=>false, "error"=>"Field 'timeout_s' must be a finite positive number"))
+    timeout_s = try
+        Float64(raw_timeout)
+    catch
+        NaN
+    end
+    (isfinite(timeout_s) && timeout_s > 0) || return _http_json_response(stream, 400,
+        Dict("ok"=>false, "error"=>"Field 'timeout_s' must be a finite positive number"))
 
     task_id = string(UUIDs.uuid4())
     cancel_ref = Ref(false)
@@ -2226,14 +2496,29 @@ function _handle_control_dispatch_request(stream, engine)
         "timestamp" => string(Dates.now(Dates.UTC))
     ))
 
+    # Explicit local-tool requests do not need a model-backed cognitive-analysis
+    # pass first. Besides latency, that pass can consume a large prompt before the
+    # requested tool even starts.
+    direct_tool_requested = _control_direct_tool_candidate(task_desc) !== nothing
+
     tools_called = Any[]
     dispatch_result = Ref{Any}("")
     dispatch_error = Ref{Union{Nothing, String}}(nothing)
+    dispatch_backend = Ref{Dict{String,Any}}(Dict{String,Any}(
+        "provider" => "local_tool",
+        "model" => "not_used",
+        "finish_reason" => "not_applicable",
+        "usage" => Dict{String,Int}(
+            "prompt_tokens" => 0,
+            "completion_tokens" => 0,
+            "total_tokens" => 0
+        )
+    ))
 
     runner_task = @async begin
         try
             snapshot = Dict{String, Any}()
-            if engine !== nothing && isdefined(Main, :JLEngine) && isdefined(Main.JLEngine, :analyze_turn!)
+            if !direct_tool_requested && engine !== nothing && isdefined(Main, :JLEngine) && isdefined(Main.JLEngine, :analyze_turn!)
                 try
                     snapshot = Main.JLEngine.analyze_turn!(engine, task_desc; agent_name=agent_name)
                     log_cognitive_state(snapshot)
@@ -2297,14 +2582,74 @@ function _handle_control_dispatch_request(stream, engine)
 
             if !executed_direct
                 _jl = isdefined(Main, :JLEngine) ? Main.JLEngine : parentmodule(BYTE)
-                backend = try _jl.get_backend() catch err; nothing end
-                if backend !== nothing && isdefined(_jl, :NoopBackend) && backend isa _jl.NoopBackend
-                    req_obj = _jl.ChatRequest("noop", [_jl.ChatMessage("user", String(task_desc))])
-                    resp = _jl.chat_completion(backend, req_obj)
-                    dispatch_result[] = resp.text
+                model_name = String(_current_model)
+                _backend_last_request_model[] = model_name
+                _backend_last_request_provider[] = _backend_provider_for(model_name)
+                _backend_last_request_status[] = "requested"
+                active_backend = try _jl.get_backend() catch; nothing end
+                backend_id = startswith(model_name, "ollama:") ? "ollama" : "openrouter"
+                request_model = backend_id == "ollama" ? replace(model_name, r"^ollama:" => "") : model_name
+                backend = try
+                    if active_backend !== nothing && isdefined(_jl, :NoopBackend) && active_backend isa _jl.NoopBackend
+                        request_model = String(get(active_backend.config, "model", "noop-stub"))
+                        active_backend
+                    else
+                        _jl.get_backend(backend_id; overrides=Dict("model" => request_model))
+                    end
+                catch err
+                    dispatch_error[] = "Unable to resolve configured model backend: " * sprint(showerror, err)
+                    nothing
+                end
+                if backend === nothing
+                    dispatch_error[] === nothing && (dispatch_error[] = "No backend is configured for model $model_name")
+                    _backend_last_request_status[] = "error"
+                    _backend_last_response_status[] = "not_responded"
                 else
-                    gait = get(snapshot, "gait", _current_gear)
-                    dispatch_result[] = "Task processed locally by $agent_name in gait $gait."
+                    try
+                        req_obj = _jl.ChatRequest(
+                            model_name,
+                            [_jl.ChatMessage("user", String(task_desc))];
+                            timeout=max(1, ceil(Int, timeout_s))
+                        )
+                        resp = _jl.chat_completion(backend, req_obj)
+                        # The headless dispatch path must contribute the provider's
+                        # actual usage to the same session counters as WebSocket chat.
+                        # Record usage before validating text: even an empty response
+                        # may have consumed billable input/output tokens.
+                        _record_token_usage(Dict{String,Any}(
+                            "prompt_tokens" => Int(resp.usage.prompt_tokens),
+                            "completion_tokens" => Int(resp.usage.completion_tokens),
+                            "total_tokens" => Int(resp.usage.total_tokens),
+                        ), 0)
+                        if isempty(strip(String(resp.text)))
+                            dispatch_error[] = "Configured model $model_name returned an empty response"
+                            _backend_last_request_status[] = "error"
+                            _backend_last_response_status[] = "empty_response"
+                        else
+                            dispatch_result[] = String(resp.text)
+                            _backend_last_request_status[] = "ok"
+                            _backend_last_response_model[] = String(resp.model)
+                            _backend_last_reported_model[] = String(resp.model)
+                            _backend_last_response_provider[] = String(resp.provider)
+                            _backend_last_response_status[] = "ok"
+                            dispatch_backend[] = Dict{String,Any}(
+                                "provider" => String(resp.provider),
+                                "model" => String(resp.model),
+                                "finish_reason" => String(resp.finish_reason),
+                                "usage" => Dict{String,Int}(
+                                    "prompt_tokens" => Int(resp.usage.prompt_tokens),
+                                    "completion_tokens" => Int(resp.usage.completion_tokens),
+                                    "total_tokens" => Int(resp.usage.total_tokens)
+                                )
+                            )
+                        end
+                    catch model_err
+                        dispatch_error[] = sprint(showerror, model_err)
+                        _backend_last_request_status[] = "error"
+                        _backend_last_response_status[] = "error"
+                        _backend_last_response_model[] = ""
+                        _backend_last_response_provider[] = ""
+                    end
                 end
             end
 
@@ -2381,7 +2726,8 @@ function _handle_control_dispatch_request(stream, engine)
                 "telemetry" => Dict(
                     "gait" => _current_gear,
                     "duration_ms" => duration_ms,
-                    "tokens" => _tokens_snapshot()
+                    "tokens" => _tokens_snapshot(),
+                    "backend" => dispatch_backend[]
                 ),
                 "timestamp" => string(Dates.now(Dates.UTC))
             ))
@@ -2483,6 +2829,7 @@ function _build_mind_graph(engine)
 end
 
 function serve(engine; host::String="127.0.0.1", port::Int=8081)
+    _runtime_ui_url[] = "http://$host:$port/"
     println("⚡ BYTE serving on $host:$port")
     log_event("server_start", Dict{String,Any}("host"=>host, "port"=>port))
     _db_start_session(_session_id[])
@@ -2711,6 +3058,7 @@ function serve(engine; host::String="127.0.0.1", port::Int=8081)
                 log_event("http_serve", Dict{String,Any}("path"=>req.target, "status"=>200))
                 _jl = isdefined(Main, :JLEngine) ? Main.JLEngine : parentmodule(BYTE)
                 cfg_dict = _jl.get_config_dict(; mask_secrets=true)
+                cfg_dict["memory_db_path"] = _runtime_state_path("sparkbyte_memory.db"; root=_project_root[])
                 cfg_dict["current_model"] = string(_current_model)
                 cfg_dict["active_provider"] = _backend_provider_for(_current_model)
                 HTTP.setstatus(stream, 200)

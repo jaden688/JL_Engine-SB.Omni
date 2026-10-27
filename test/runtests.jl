@@ -27,6 +27,8 @@ include(joinpath(@__DIR__, "..", "BYTE", "src", "Tools.jl"))
 end
 
 include("test_backends.jl")
+include("test_agent_tool_loop.jl")
+include("test_browser_isolation.jl")
 include("test_config.jl")
 include("test_a2a_discovery.jl")
 include("test_a2a_billing.jl")
@@ -34,3 +36,11 @@ include("test_a2a_protocol.jl")
 include("test_control_api.jl")
 
 include("test_agent_registry.jl")
+include("test_state_directory.jl")
+
+include("test_control_dispatch_validation.jl")
+
+include("test_history_health_regressions.jl")
+
+include("test_startup_ports.jl")
+include("test_web_research.jl")

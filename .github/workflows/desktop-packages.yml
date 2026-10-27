@@ -1,0 +1,126 @@
+name: Desktop installers
+on:
+  workflow_dispatch:
+  push:
+    branches: ['packaging/**']
+    tags: ['v*']
+permissions:
+  contents: write
+jobs:
+  linux-source:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build clean Linux source archive
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p dist/linux
+          VERSION="${GITHUB_REF_NAME#v}"
+          [[ "$VERSION" != "$GITHUB_REF_NAME" ]] || VERSION="0.1.0-dev"
+          git archive --format=tar.gz --prefix=JL_Engine-SB.Omni/ HEAD -o "dist/linux/JL_Engine-SB.Omni-linux-x86_64-source-${VERSION}.tar.gz"
+          (cd dist/linux && sha256sum ./*.tar.gz > SHA256SUMS.txt)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: jl-engine-linux-source
+          path: dist/linux/*
+          if-no-files-found: error
+  windows-installer:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Stage clean source payload
+        shell: bash
+        run: |
+          mkdir payload
+          git archive HEAD | tar -x -C payload
+          test ! -e payload/.env
+          test -f payload/.env.example
+          test -f payload/Manifest.toml
+          test -f payload/BYTE/Manifest.toml
+          test -f payload/install.sh
+          test -f payload/scripts/playwright_interact.py
+          grep -q "FIRST-RUN OPENROUTER SETUP" payload/BYTE/src/ui.html
+      - name: Install Inno Setup
+        shell: powershell
+        run: choco install innosetup --yes --no-progress
+      - name: Build Windows installer
+        shell: powershell
+        run: |
+          $env:VERSION = if ($env:GITHUB_REF -match '^refs/tags/v(.+)$') { $Matches[1] } else { '0.1.0-dev' }
+          New-Item -ItemType Directory -Force dist\windows | Out-Null
+          $iss = Get-Content packaging\windows\JLEngine.iss -Raw
+          $iss = $iss.Replace('#define AppVersion "0.1.0"', "#define AppVersion `"$env:VERSION`"")
+          Set-Content packaging\windows\JLEngine.ci.iss $iss -Encoding UTF8
+          & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" packaging\windows\JLEngine.ci.iss
+          if ($LASTEXITCODE -ne 0) { throw 'Inno Setup build failed' }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: jl-engine-windows-x64-installer
+          path: dist/windows/*.exe
+          if-no-files-found: error
+  macos-app:
+    runs-on: macos-14
+    steps:
+      - uses: actions/checkout@v4
+      - name: Stage clean source payload
+        run: |
+          mkdir -p payload
+          git archive HEAD | tar -x -C payload
+          test ! -e payload/.env
+          test -f payload/.env.example
+          test -f payload/Manifest.toml
+          test -f payload/BYTE/Manifest.toml
+          test -f payload/install.sh
+          test -f payload/scripts/playwright_interact.py
+          grep -q "FIRST-RUN OPENROUTER SETUP" payload/BYTE/src/ui.html
+      - name: Build macOS app and DMG
+        shell: bash
+        run: |
+          set -euo pipefail
+          VERSION="${GITHUB_REF_NAME#v}"
+          [[ "$VERSION" != "$GITHUB_REF_NAME" ]] || VERSION="0.1.0-dev"
+          APP="dist/macos/JL Engine.app"
+          mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources/engine"
+          cp packaging/macos/Info.plist "$APP/Contents/Info.plist"
+          # Apple bundle version fields must remain numeric even for dev builds.
+          BUNDLE_VERSION="${VERSION%%-*}"
+          [[ "$BUNDLE_VERSION" =~ ^[0-9]+(\.[0-9]+){0,2}$ ]] || BUNDLE_VERSION="0.1.0"
+          /usr/libexec/PlistBuddy -c "Set :CFBundleVersion $BUNDLE_VERSION" "$APP/Contents/Info.plist"
+          /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString $BUNDLE_VERSION" "$APP/Contents/Info.plist"
+          cp packaging/macos/JL-Engine "$APP/Contents/MacOS/JL-Engine"
+          chmod +x "$APP/Contents/MacOS/JL-Engine"
+          cp -R payload/. "$APP/Contents/Resources/engine/"
+          chmod +x "$APP/Contents/Resources/engine/sparkbyte.sh" "$APP/Contents/Resources/engine/packaging/macos/Launch-JLEngine.command" "$APP/Contents/Resources/engine/packaging/macos/install-macos.sh"
+          mkdir -p dist/macos
+          hdiutil create -volname "JL Engine" -srcfolder "$APP" -ov -format UDZO "dist/macos/JL-Engine-macOS.dmg"
+          ditto -c -k --sequesterRsrc --keepParent "$APP" "dist/macos/JL-Engine-macOS.zip"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: jl-engine-macos-app
+          path: |
+            dist/macos/JL-Engine-macOS.dmg
+            dist/macos/JL-Engine-macOS.zip
+          if-no-files-found: error
+
+  publish-release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [linux-source, windows-installer, macos-app]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: release-assets
+          merge-multiple: false
+      - name: Flatten release assets and create checksums
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p dist/release
+          find release-assets -maxdepth 3 -type f ! -name 'SHA256SUMS.txt' -exec cp -t dist/release/ {} +
+          (cd dist/release && sha256sum ./* > SHA256SUMS.txt)
+          ls -lh dist/release
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: dist/release/*
+          generate_release_notes: true

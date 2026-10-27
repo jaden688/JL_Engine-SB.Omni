@@ -956,7 +956,9 @@ function _a2a_handle_message_rpc(req::HTTP.Request, db::SQLite.DB, rpc_id, meth:
     _a2a_log_task!(db, task_id, api_key, text, tool, task_args)
 
     result, elapsed = _run_task(task_id, text, db, engine_ref)
-    status_state = haskey(result, "error") ? "TASK_STATE_FAILED" : "TASK_STATE_COMPLETED"
+    backend_text = result isa AbstractDict ? strip(string(get(result, "text", ""))) : ""
+    backend_failed = haskey(result, "error") || startswith(backend_text, "[ERROR:")
+    status_state = backend_failed ? "TASK_STATE_FAILED" : "TASK_STATE_COMPLETED"
     agent_text = _a2a_result_text(result)
     agent_message = _a2a_message_record("agent", agent_text, task_id, context_id)
     push!(existing_history, user_message)
@@ -1294,22 +1296,49 @@ function _handle_stripe_webhook(req::HTTP.Request, db::SQLite.DB)
         return HTTP.Response(400, ["Content-Type"=>"application/json"],
             JSON.json(Dict("error"=>"Invalid JSON body")))
     end
-    event = event isa AbstractDict ? Dict{String,Any}(event) : Dict{String,Any}()
+    if !(event isa AbstractDict)
+        @warn "Stripe webhook JSON root is not an object"
+        return HTTP.Response(400, ["Content-Type"=>"application/json"],
+            JSON.json(Dict("error"=>"Invalid Stripe event object")))
+    end
+    event = Dict{String,Any}(string(k) => v for (k,v) in pairs(event))
 
-    event_type = string(get(event, "type", ""))
-    event_id   = string(get(event, "id", ""))
-    data       = get(event, "data", Dict{String,Any}())
-    obj        = data isa AbstractDict ? get(data, "object", Dict{String,Any}()) : Dict{String,Any}()
-    obj        = obj  isa AbstractDict ? Dict{String,Any}(obj) : Dict{String,Any}()
+    event_type = strip(string(get(event, "type", "")))
+    event_id   = strip(string(get(event, "id", "")))
+    if isempty(event_type) || isempty(event_id)
+        @warn "Stripe webhook missing required event fields" has_event_id=!isempty(event_id) has_event_type=!isempty(event_type)
+        return HTTP.Response(400, ["Content-Type"=>"application/json"],
+            JSON.json(Dict("error"=>"Stripe event requires id and type")))
+    end
+    data = get(event, "data", nothing)
+    if !(data isa AbstractDict) || !(get(data, "object", nothing) isa AbstractDict)
+        @warn "Stripe webhook missing data.object" event_id=event_id type=event_type
+        return HTTP.Response(400, ["Content-Type"=>"application/json"],
+            JSON.json(Dict("error"=>"Stripe event requires data.object", "type"=>event_type)))
+    end
+    obj = Dict{String,Any}(string(k) => v for (k,v) in pairs(data["object"]))
 
     try
-        if event_type == "checkout.session.completed"
+        if event_type in ("checkout.session.completed", "checkout.session.async_payment_succeeded")
             result = _a2a_apply_checkout_completed!(db, obj)
-            @info "Stripe checkout completed — license minted" event_id=event_id session=get(result, "session", "") reused=get(result, "reused", false)
+            if get(result, "pending", false)
+                @warn "Stripe checkout completed event is not yet paid; license not issued" event_id=event_id session=get(result, "session", "") payment_status=get(result, "payment_status", "")
+                return HTTP.Response(200, ["Content-Type"=>"application/json"],
+                    JSON.json(Dict("received"=>true, "type"=>event_type, "handled"=>true,
+                                   "pending"=>true, "reason"=>get(result, "reason", "payment not complete"),
+                                   "session_id"=>get(result, "session", ""))))
+            end
+            @info "Stripe checkout paid — license ready" event_id=event_id session=get(result, "session", "") reused=get(result, "reused", false)
             return HTTP.Response(200, ["Content-Type"=>"application/json"],
                 JSON.json(Dict("received"=>true, "type"=>event_type, "handled"=>true,
-                               "session_id"=>get(result, "session", ""),
+                               "pending"=>false, "session_id"=>get(result, "session", ""),
                                "reused"=>get(result, "reused", false))))
+
+        elseif event_type == "checkout.session.async_payment_failed"
+            @warn "Stripe delayed checkout payment failed; no license issued" event_id=event_id session=get(obj, "id", "")
+            return HTTP.Response(200, ["Content-Type"=>"application/json"],
+                JSON.json(Dict("received"=>true, "type"=>event_type, "handled"=>true,
+                               "license_issued"=>false, "reason"=>"payment_failed")))
 
         elseif event_type in ("customer.subscription.updated",
                               "customer.subscription.deleted",

@@ -63,10 +63,9 @@ behavioral vocabulary (5×4 grid, gaits, rhythm modes, aperture) is diagrammed i
   is `run_turn!`.
 - `BYTE.jl` also serves a local control API on 8081: `GET /control/state`, `GET /control/tools`,
   `POST /control/dispatch`, `POST /control/cancel`.
-- `mcp_server/server.py` — FastMCP bridge: read-only DB tools (`get_engine_state`,
-  `get_telemetry`, `query_memory`, `list_agents`, `list_forged_tools`, `get_knowledge`, …),
-  live-WS tools (`ask_sparkbyte`, `ask_agent_*`, `call_forged_tool`), and one write tool
-  (`write_memory`). It is not purely read-only.
+- `mcp_server/server.py` — FastMCP bridge: database query tools, live A2A turn execution,
+  and Ruida serial tools. The laser job tool uploads without starting by default; explicitly
+  set `auto_start=true` to start a job.
 
 ## Teamwork
 

@@ -39,7 +39,7 @@ graph TB
     end
 
     subgraph MCP["MCP Bridge"]
-        MCPSRV["mcp_server/server.py\nstdio — read-only"]
+        MCPSRV["mcp_server/server.py\nstdio — data + action tools"]
     end
 
     UI --> WS
@@ -191,7 +191,7 @@ graph LR
         COD["Codex"]
     end
 
-    subgraph MCP["mcp_server/server.py\nstdio transport · read-only"]
+    subgraph MCP["mcp_server/server.py\nstdio transport · data + action tools"]
         T1["get_engine_state"]
         T2["get_thoughts"]
         T3["list_forged_tools"]
@@ -199,6 +199,8 @@ graph LR
         T5["get_telemetry"]
         T6["search_julian_quarry"]
         T7["get_knowledge"]
+        T8["run_turn"]
+        T9["ruida_send_job\nexplicit opt-in to start"]
         R1["sparkbyte://skill"]
         R2["sparkbyte://agents"]
     end
@@ -212,9 +214,13 @@ graph LR
     GEM -->|stdio spawn| MCP
     COD -->|stdio spawn| MCP
 
-    MCP -->|read-only| DB
+    MCP -->|database queries| DB
     MCP -->|read-only| JDB
 ```
+
+The MCP bridge includes live turn execution and Ruida laser-controller tools in addition
+to database reads. `ruida_send_job` uploads without starting by default; set `auto_start`
+to `true` only when immediate physical operation is intended.
 
 ### OpenCode Teamwork
 
@@ -256,26 +262,44 @@ Switch in chat: `/gear SparkByte` &nbsp;|&nbsp; Switch in code: `set_agent!(engi
 
 ## Quick Start
 
-```powershell
-# Local (full host access — recommended for dev)
-cd "C:\Users\J_lin\Desktop\JL_Engine (3)\jl-vs\vscode-main\copilot-separate-leopard"
-julia sparkbyte.jl
-# Open http://127.0.0.1:8081
+### Linux / macOS (first install)
 
-# Docker (containerized deploy)
-docker compose up -d
-# Open http://localhost:8081
-```
+From the extracted package directory:
 
-**Environment variables:**
-```powershell
-$env:SPARKBYTE_ROOT   = "path/to/project"
-$env:SPARKBYTE_PORT   = "8081"
-$env:SPARKBYTE_HOST   = "127.0.0.1"   # or 0.0.0.0 for Docker
-$env:OPENROUTER_API_KEY   = "..."
-$env:OPENAI_API_KEY   = "..."
-$env:XAI_API_KEY      = "..."
-```
+~~~bash
+chmod +x install.sh sparkbyte.sh
+./install.sh
+~~~
+
+The installer checks the required runtimes, creates a package-local Python environment, installs the bounded browser dependencies, installs Playwright Chromium, and instantiates/precompiles the locked Julia project. It creates .env from .env.example only when .env does not already exist, so existing credentials are preserved.
+
+Edit .env to configure a supported model provider (or your local Ollama endpoint), then start the engine:
+
+~~~bash
+./sparkbyte.sh
+# Keep the browser closed:
+./sparkbyte.sh --no-browser
+~~~
+
+The launcher waits for http://127.0.0.1:8081/health and exits with an error if startup fails or the health check times out. Open http://127.0.0.1:8081 after it reports healthy.
+
+To validate package files and runtime versions without installing dependencies or changing files:
+
+~~~bash
+./install.sh --check-only
+~~~
+
+### Docker
+
+Docker is an alternative for machines with Docker Engine and the Compose plugin installed. Copy .env.example to .env, set a strong A2A_API_KEY, configure a model backend, then run:
+
+~~~bash
+docker compose up --build
+~~~
+
+Open http://localhost:8081. See DOCKER.md for ports, persistent state, and remote deployment notes.
+
+**Scope note:** the first-run installer currently targets Linux/macOS. The existing Windows batch installer is legacy and has not yet been validated as a clean-machine release path.
 
 ---
 
@@ -312,7 +336,7 @@ JL_Engine-SB.Omni/
 │       └── State.jl          # Advisory + stability
 │
 ├── mcp_server/
-│   └── server.py             # MCP stdio server (read-only bridge)
+│   └── server.py             # MCP stdio server (data, runtime, and hardware tools)
 │
 ├── data/
 │   ├── agents/             # Fat JSON agent profiles

@@ -7,6 +7,13 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 cd "$ROOT"
 
+# Use the package-local Python environment when installed. This keeps the
+# Playwright/PythonCall bridge reproducible without changing system Python.
+if [[ -x "$ROOT/.venv/bin/python" ]]; then
+  export PATH="$ROOT/.venv/bin:$PATH"
+  export JULIA_PYTHONCALL_EXE="$ROOT/.venv/bin/python"
+fi
+
 HEALTH_URL="http://127.0.0.1:8081/health"
 UI_URL="http://localhost:8081/"
 OPEN_BROWSER=1
@@ -28,14 +35,22 @@ if curl -sf --max-time 2 "$HEALTH_URL" >/dev/null 2>&1; then
   exit 0
 fi
 
-# Locate Julia: $SPARKBYTE_JULIA override, then PATH, then juliaup.
+# Prefer the manifest's Julia 1.12.6 when Juliaup has that channel.
+# SPARKBYTE_JULIA remains an explicit executable-path override.
 JULIA=""
+JULIA_CHANNEL_ARGS=()
 if [[ -n "${SPARKBYTE_JULIA:-}" && -x "${SPARKBYTE_JULIA:-}" ]]; then
   JULIA="$SPARKBYTE_JULIA"
 elif command -v julia >/dev/null 2>&1; then
   JULIA="$(command -v julia)"
+  if julia +1.12.6 --version >/dev/null 2>&1; then
+    JULIA_CHANNEL_ARGS=(+1.12.6)
+  fi
 elif [[ -x "$HOME/.juliaup/bin/julia" ]]; then
   JULIA="$HOME/.juliaup/bin/julia"
+  if "$JULIA" +1.12.6 --version >/dev/null 2>&1; then
+    JULIA_CHANNEL_ARGS=(+1.12.6)
+  fi
 fi
 
 if [[ -z "$JULIA" ]]; then
@@ -46,7 +61,8 @@ if [[ -z "$JULIA" ]]; then
   echo "or from https://julialang.org/downloads — then run ./sparkbyte.sh again."
   exit 1
 fi
-echo "Julia: $JULIA"
+JULIA_VERSION_TEXT="$("$JULIA" "${JULIA_CHANNEL_ARGS[@]}" --version 2>/dev/null || echo 'version unavailable')"
+echo "Julia: $JULIA_VERSION_TEXT ($JULIA)"
 
 # Python is optional (browsing / MCP bridge). Engine boots without it.
 if ! command -v python3 >/dev/null 2>&1 && ! command -v python >/dev/null 2>&1; then
@@ -60,8 +76,8 @@ if [[ -f "$ROOT/sparkbyte.sysimage.so" ]]; then
   echo "Sysimage: sparkbyte.sysimage.so (fast boot)"
 fi
 
-echo "Booting engine (first run installs Julia packages — can take a few minutes)..."
-SPARKBYTE_LAUNCH_BROWSER=0 "$JULIA" "${JL_ARGS[@]}" &
+echo "Starting engine (first startup can take a few minutes)..."
+SPARKBYTE_LAUNCH_BROWSER=0 "$JULIA" "${JULIA_CHANNEL_ARGS[@]}" "${JL_ARGS[@]}" &
 ENGINE_PID=$!
 
 # Poll health for up to ~15 min; bail if the engine dies first.
@@ -80,5 +96,12 @@ for i in $(seq 1 450); do
   (( i % 15 == 0 )) && echo "  ...still booting ($(( i * 2 ))s)"
   sleep 2
 done
+
+if ! curl -sf --max-time 2 "$HEALTH_URL" >/dev/null 2>&1; then
+  echo "[ERROR] Engine did not become healthy within 900 seconds." >&2
+  kill "$ENGINE_PID" 2>/dev/null || true
+  wait "$ENGINE_PID" 2>/dev/null || true
+  exit 1
+fi
 
 wait "$ENGINE_PID"

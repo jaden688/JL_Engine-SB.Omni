@@ -214,6 +214,19 @@ const TOOLS_SCHEMA = [Dict("function_declarations" => [
         )
     ),
     Dict(
+        "name" => "web_research",
+        "description" => "Research multiple web pages in one browser session: extracts title, visible text, and optional links from each URL via Playwright. Accepts one or more URLs (comma/newline separated) and returns structured per-URL results with status and diagnostics. Use for multi-page research, content extraction, and link harvesting.",
+        "parameters" => Dict(
+            "type" => "OBJECT",
+            "properties" => Dict(
+                "urls"          => Dict("type" => "STRING", "description" => "One or more URLs to research, separated by commas or newlines"),
+                "max_chars"     => Dict("type" => "INTEGER", "description" => "Max characters of visible text per URL (default 5000, range 200-20000)"),
+                "include_links" => Dict("type" => "BOOLEAN", "description" => "Also extract up to 50 external links per page (default false)")
+            ),
+            "required" => ["urls"]
+        )
+    ),
+    Dict(
         "name" => "card_cruncher",
         "description" => "Convert a SillyTavern or CharacterTavern character card (.png or .json) into a JLEngine _Full.json agent file. Extracts name, description, personality, scenario, tags, and boot prompt from the card and maps them to the full JLEngine agent schema. The agent is written to data/agents/<Name>_Full.json and can be activated immediately with /gear <Name>. Drag-and-drop cards into the chat UI to trigger this automatically.",
         "parameters" => Dict(

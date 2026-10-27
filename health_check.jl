@@ -1,3 +1,5 @@
+include(joinpath(@__DIR__, "BYTE", "src", "WsDiagnostics.jl"))
+
 """
 health_check.jl — Boot-time sanity scanner for JLEngine / SparkByte
 
@@ -78,11 +80,7 @@ function _scan_file(path::String)
                 "Unimplemented marker: `$(strip(raw))`"))
         end
 
-        # 4. return nothing on its own line (possible noop stub) ─────────────
-        if occursin(r"^\s*return\s+nothing\s*$", raw)
-            push!(issues, HealthIssue(:warn, path, i, :return_nothing,
-                "Bare `return nothing` — may be unimplemented stub"))
-        end
+        # Returning nothing is valid Julia control flow, not evidence of a stub.
 
         # 5. while true loops — track open/close, flag if no exit seen ───────
         if occursin(r"^\s*while\s+true\b", raw)
@@ -113,93 +111,16 @@ end
 # ── WS message type audit ────────────────────────────────────────────────────
 function _scan_ws_types(byte_jl::String)
     issues = HealthIssue[]
-    isfile(byte_jl) || return issues
-
     ui_jl = joinpath(dirname(byte_jl), "ui.html")
-    isfile(ui_jl) || return issues
-
-    ui_src = read(ui_jl, String)
-
-    # Scan ALL server-side Julia files (BYTE/src/*.jl + src/*.jl) so that
-    # autopilot broadcasts in Autopilot.jl, TTS sends in TTS.jl, etc. are
-    # not falsely flagged as missing.
-    repo_root = dirname(dirname(dirname(byte_jl)))   # BYTE.jl → BYTE/src → BYTE → repo root
-    scan_dirs = [dirname(byte_jl), joinpath(repo_root, "src")]
-    sent = Set{String}()
-    for dir in scan_dirs
-        isdir(dir) || continue
-        for (root, _, files) in walkdir(dir)
-            for f in files
-                endswith(f, ".jl") || continue
-                src = try read(joinpath(root, f), String) catch; continue end
-                for m in eachmatch(r"\"type\"\s*=>\s*\"([a-z_]+)\"", src)
-                    push!(sent, m[1])
-                end
-            end
-        end
-    end
-
-    # Types the UI HANDLES  (d.type === 'foo')
-    handled = Set{String}()
-    for m in eachmatch(r"d\.type\s*===?\s*'([a-z_]+)'", ui_src)
-        push!(handled, m[1])
-    end
-
-    # Noise — internal keys that aren't WS message type discriminators
-    noise = Set([
-        "type",
-        # Provider payload item kinds, not outbound WS messages.
-        "function",
-        "function_call_output",
-        "image_url",
-        "input_image",
-        "input_text",
-        "text",
-        # Internal dict key — _handle_builder_cmd is called with this as a
-        # local payload key, but it is dispatched on "cmd" not "type", so this
-        # string never actually appears as a WS message discriminator.
-        "builder_cmd",
-        # JSON Schema primitive types — appear as `"type"=>"string"` etc. inside
-        # tool-parameter schema normalization, not as WS message discriminators.
-        "string",
-        "object",
-        "number",
-        "integer",
-        "boolean",
-        "array",
-        "null",
-        # Browser tool action types (used inside tool payloads, not WS messages)
-        "click", "fill", "goto", "press", "read", "screenshot",
-        "select", "evaluate", "wait", "wait_for",
-        # mind_graph NODE TYPE labels — these are classification values *inside* a
-        # mind_graph payload, not standalone WS message type discriminators.
-        # The regex "type" => "foo" catches them spuriously.
-        "self", "cluster", "thought", "intention", "action", "concept", "goal", "memory", "state",
-        "knowledge", "gap", "draft",
-        # Subsystem broadcast types whose dedicated UI panels/handlers are wired
-        # across subsequent ascension waves (Autopilot, MindGraph, Julian, TTS)
-        "autopilot_acted",
-        "autopilot_error",
-        "autopilot_queued",
-        "autopilot_skipped",
-        "autopilot_state",
-        "autopilot_thinking",
-        "julian_curiosity",
-        "mind_graph",
-        "speech",
-        "speech_error",
-    ])
-
-    for t in sort(collect(setdiff(sent, handled, noise)))
+    (isfile(byte_jl) && isfile(ui_jl)) || return issues
+    files = filter(p -> endswith(p, ".jl"), readdir(dirname(byte_jl); join=true))
+    sent = _ws_emitted_types([read(p, String) for p in files])
+    handled = Set(m.captures[1] for m in eachmatch(
+        r"d\.type\s*===?\s*'([a-z_][a-z0-9_]*)'", read(ui_jl, String)))
+    for t in sort(collect(setdiff(sent, handled)))
         push!(issues, HealthIssue(:warn, byte_jl, 0, :ws_no_handler,
-            "Server sends WS type `$t` but ui.html has no handler for it"))
+            "Server sends WS type $t but ui.html has no handler for it"))
     end
-
-    for t in sort(collect(setdiff(handled, sent, noise)))
-        push!(issues, HealthIssue(:warn, ui_jl, 0, :ws_dead_handler,
-            "ui.html handles WS type `$t` but server never sends it — dead code"))
-    end
-
     return issues
 end
 

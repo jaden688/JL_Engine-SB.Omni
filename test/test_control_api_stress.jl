@@ -72,7 +72,8 @@ println("====================================================================")
 
 # Ensure noop-stub is registered for deterministic headless execution
 JLEngine.set_brain_backend_id!("noop-stub")
-engine = JLEngine.JLEngineCore()
+engine = JLEngine.JLEngineCore(JLEngine.EngineConfig(
+    root_dir=normpath(joinpath(@__DIR__, "..", "data"))))
 
 @testset "Adversarial 1: /control/state Rapid & Concurrent Stress" begin
     # 1. Basic Schema & Field Verification
@@ -229,7 +230,7 @@ end
     @test s1.status == 400
     d1 = _response_json(s1)
     @test d1["ok"] == false
-    @test occursin("cannot be empty", d1["error"])
+    @test occursin("valid JSON", d1["error"])
 
     # 2. Whitespace-only task
     s2 = _mock_request("POST", "/control/dispatch", JSON.json(Dict("task" => "   \n\t  ")); engine=engine)
@@ -250,30 +251,23 @@ end
     d4 = _response_json(s4)
     @test d4["ok"] == false
 
-    # 5. Non-dict JSON payload (array payload)
-    # Check robustness when payload is a JSON array
-    s5 = MockHttpStream(JSON.json(["task", "read_file Project.toml"]))
-    try
-        BYTE._handle_control_dispatch_request(s5, engine)
-        # If handled gracefully:
-        @test s5.status in [400, 500]
-    catch err
-        # Document unhandled type mismatch as an adversarial edge finding
-        @warn "Adversarial edge finding: array payload in dispatch throws: $err"
-        @test err isa MethodError || err isa Exception
-    end
+    # 5. Non-object JSON is rejected before task execution.
+    s5 = _mock_request("POST", "/control/dispatch",
+        JSON.json(["task", "read_file Project.toml"]); engine=engine)
+    @test s5.status == 400
+    @test _response_json(s5)["ok"] == false
 
     # 6. Failed local tool dispatch must not claim completion
     s_tool = _mock_request("POST", "/control/dispatch", JSON.json(Dict(
         "task" => "read_file Project.toml",
-        "agent" => "OmniTester",
+        "agent" => "SparkByte",
         "timeout_s" => 30
     )); engine=engine)
     @test s_tool.status == 500
     d_tool = _response_json(s_tool)
     @test d_tool["ok"] == false
     @test d_tool["status"] == "failed"
-    @test d_tool["agent"] == "OmniTester"
+    @test d_tool["agent"] == "SparkByte"
     @test haskey(d_tool, "task_id")
     @test length(d_tool["tools_called"]) >= 1
     @test d_tool["tools_called"][1]["tool"] == "read_file"
@@ -282,7 +276,7 @@ end
     # 6b. Valid Local Tool Dispatch with clean output: get_os_info
     s_os = _mock_request("POST", "/control/dispatch", JSON.json(Dict(
         "task" => "get_os_info",
-        "agent" => "OmniTester",
+        "agent" => "SparkByte",
         "timeout_s" => 30
     )); engine=engine)
     @test s_os.status == 200
@@ -325,7 +319,7 @@ end
         @async begin
             body = JSON.json(Dict(
                 "task" => "Concurrent prompt #$i echo",
-                "agent" => "Agent_$i",
+                "agent" => "SparkByte",
                 "timeout_s" => 30
             ))
             s = _mock_request("POST", "/control/dispatch", body; engine=engine)
@@ -341,7 +335,7 @@ end
         @test r.status == 200
         @test r.json["ok"] == true
         @test r.json["status"] == "completed"
-        @test r.json["agent"] == "Agent_$i"
+        @test r.json["agent"] == "SparkByte"
         @test haskey(r.json, "task_id")
         tid = r.json["task_id"]
         @test !(tid in task_ids) # Ensure all task IDs are unique UUIDs
@@ -554,13 +548,13 @@ end
         # 4. POST /control/dispatch over live socket
         r_disp = HTTP.request("POST", "$base_url/control/dispatch", 
             ["Content-Type" => "application/json"],
-            JSON.json(Dict("task" => "Live socket dispatch test", "agent" => "SocketTester"))
+            JSON.json(Dict("task" => "Live socket dispatch test", "agent" => "SparkByte"))
         )
         @test r_disp.status == 200
         d_disp = JSON.parse(String(r_disp.body))
         @test d_disp["ok"] == true
         @test d_disp["status"] == "completed"
-        @test d_disp["agent"] == "SocketTester"
+        @test d_disp["agent"] == "SparkByte"
 
         # 5. POST /control/cancel over live socket
         r_cancel = HTTP.request("POST", "$base_url/control/cancel",

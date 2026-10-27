@@ -253,6 +253,10 @@ function sync_env_file!(env_path::AbstractString, updates::AbstractDict{<:Abstra
             end
             flush(io)
         end
+        # `.env` may contain provider credentials. Atomic replacement creates a
+        # new inode, so preserve confidentiality instead of inheriting the
+        # process umask's commonly-readable default permissions.
+        chmod(tmp_path, 0o600)
         mv(tmp_path, env_path; force=true)
         return true
     catch e

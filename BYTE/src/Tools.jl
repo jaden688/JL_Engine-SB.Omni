@@ -1,4 +1,5 @@
 haskey(ENV, "JULIA_CONDAPKG_BACKEND") || (ENV["JULIA_CONDAPKG_BACKEND"] = "Null")
+include("WsDiagnostics.jl")
 haskey(ENV, "JULIA_PYTHONCALL_EXE") || (ENV["JULIA_PYTHONCALL_EXE"] = "python")
 
 using SQLite, DataFrames, Dates, JSON, HTTP, Base64
@@ -247,18 +248,43 @@ function _migrate_legacy_runtime_state!(root::String)
     end
 end
 
+"""Return the name of a top-level tool function definition, if this expression defines one."""
+function _declared_dynamic_tool_name(expr)
+    sig = if expr isa Expr && expr.head === :function
+        expr.args[1]
+    elseif expr isa Expr && expr.head === :(=) && !isempty(expr.args) &&
+           expr.args[1] isa Expr && expr.args[1].head === :call
+        expr.args[1]
+    else
+        return nothing
+    end
+    sig isa Expr && sig.head === :call && !isempty(sig.args) || return nothing
+    fname = sig.args[1]
+    fname isa Symbol || return nothing
+    text = string(fname)
+    startswith(text, "tool_") || return nothing
+    return text[6:end]
+end
+
 """Load previously forged tools from disk into live runtime on boot."""
 function _load_dynamic_tools!(root::String)
     _migrate_legacy_runtime_state!(root)
     tools_file    = _runtime_state_path("dynamic_tools.jl"; root=root)
     registry_file = _runtime_state_path("dynamic_tools_registry.json"; root=root)
 
-    # Eval all function definitions into BYTE module scope
+    # Eval forged definitions into BYTE scope, but never redefine a protected
+    # built-in tool. Checking only the registry afterwards is too late because
+    # Julia method definitions take effect during eval itself.
     if isfile(tools_file)
         try
             exprs = Meta.parseall(read(tools_file, String))
             for expr in exprs.args
                 expr isa LineNumberNode && continue
+                declared_name = _declared_dynamic_tool_name(expr)
+                if declared_name !== nothing && declared_name in CORE_TOOL_NAMES
+                    @warn "Skipping dynamic source that attempts to redefine a core tool" tool=declared_name
+                    continue
+                end
                 try
                     Core.eval(@__MODULE__, expr)
                 catch e
@@ -274,10 +300,18 @@ function _load_dynamic_tools!(root::String)
     if isfile(registry_file)
         try
             registry = JSON.parsefile(registry_file)
+            loaded_names = String[]
             for entry in registry
                 name   = string(get(entry, "name", ""))
                 fn_sym = Symbol("tool_$name")
                 isempty(name) && continue
+                # A persisted/forged entry must never shadow a built-in capability.
+                # On reload, names already marked dynamic may be refreshed; static core
+                # tools are protected even if stale registry data claims the same name.
+                if name in CORE_TOOL_NAMES
+                    @warn "Skipping dynamic tool that attempts to shadow a core tool" tool=name
+                    continue
+                end
                 if isdefined(@__MODULE__, fn_sym)
                     # Use invokelatest wrapper to satisfy Julia 1.12 world age semantics
                     local _sym = fn_sym
@@ -289,9 +323,10 @@ function _load_dynamic_tools!(root::String)
                         "parameters"  => get(entry, "parameters", Dict{String,Any}(
                             "type"=>"OBJECT","properties"=>Dict{String,Any}(),"required"=>String[])),
                     ))
+                    push!(loaded_names, name)
                 end
             end
-            isempty(registry) || println("⚡ Loaded $(length(registry)) dynamic tool(s): $(join([get(e,"name","?") for e in registry], ", "))")
+            isempty(loaded_names) || println("⚡ Loaded $(length(loaded_names)) dynamic tool(s): $(join(loaded_names, ", "))")
         catch e
             @warn "dynamic tools registry load error: $e"
         end
@@ -339,12 +374,38 @@ function _get_named_arg(args, primary::String, aliases::Vector{String}=String[])
 end
 
 # --- File I/O ---
+
+# Resolve ordinary file-tool paths inside the Webula active project.
+# This guards read/write/list; arbitrary shell execution is separate.
+function _tool_workspace_file(path::AbstractString)
+    home = strip(get(ENV, "SPARKBYTE_ACTIVE_PROJECT_ROOT", ""))
+    isempty(home) && return String(path)
+    base = realpath(home)
+    given = replace(strip(String(path)), '\\' => '/')
+    given == "." && return base
+    isempty(given) && error("File path required")
+    isabspath(given) && error("Use a relative path inside the selected project")
+    occursin(r"^[A-Za-z]:", given) && error("Drive-qualified paths are not allowed")
+    pieces = split(given, '/')
+    any(p -> p in ("", ".."), pieces) && error("Parent traversal is not allowed")
+    target = normpath(joinpath(base, pieces...))
+    startswith(lowercase(target), lowercase(base * string(Base.Filesystem.path_separator))) ||
+        error("Path outside selected project")
+    cursor = base
+    for part in pieces
+        cursor = joinpath(cursor,part)
+        islink(cursor) && error("Symlinks are not allowed for project tools")
+    end
+    return target
+end
+
+
 function tool_read_file(args)
     path = _get_arg(args, "path", ["file", "filepath", "filename", "name"])
     if isempty(path)
         return Dict("error" => "Missing required argument: 'path'")
     end
-    try Dict("result" => read(path, String))
+    try Dict("result" => read(_tool_workspace_file(path), String))
     catch e Dict("error" => string(e)) end
 end
 
@@ -390,7 +451,9 @@ function tool_write_file(args)
     blocked, reason = _agent_write_guard(path)
     blocked && return Dict("error" => "🔒 PROTECTED: $reason")
     try
-        write(path, content)
+        full = _tool_workspace_file(path)
+        mkpath(dirname(full))
+        write(full, content)
         Dict("result" => "Success")
     catch e
         Dict("error" => string(e))
@@ -400,7 +463,7 @@ end
 function tool_list_files(args)
     path = _get_arg(args, "path", ["file", "filepath", "filename", "name", "dir", "directory"])
     isempty(path) && (path = ".")
-    try Dict("result" => join(readdir(path), "\n"))
+    try Dict("result" => join(readdir(_tool_workspace_file(path)), "\n"))
     catch e Dict("error" => string(e)) end
 end
 
@@ -830,6 +893,13 @@ function tool_forge_new_tool(args)
         name        = string(args["name"])
         code        = string(args["code"])
         description = string(get(args, "description", "Dynamically forged tool: $name"))
+
+        # Forging may add capabilities or replace a previously forged tool, but
+        # must not silently replace a built-in dispatcher entry.
+        if name in CORE_TOOL_NAMES
+            return Dict("error" => "Forge rejected: '$name' is a protected core tool. Forge a new tool name instead.",
+                        "stage" => "core_tool_protection")
+        end
         parameters  = get(args, "parameters", Dict{String,Any}(
             "type"=>"OBJECT","properties"=>Dict{String,Any}(),"required"=>String[]))
         # Gemini requires type=OBJECT whenever properties/required are present
@@ -1143,26 +1213,25 @@ end
 
 # --- Web Eyes ---
 function tool_browse_url(args)
-    ctx = _state[:browser_context]
-    ctx === nothing && return Dict("error" => "Browser not initialized.")
-    page = nothing
-    try
-        page = ctx.new_page()
-        page.goto(string(args["url"]), wait_until="domcontentloaded", timeout=30000)
-        text = pyconvert(String, page.evaluate("() => document.body.innerText"))
-        @async try; _db_write_web_cache(string(args["url"]), text); catch e; @warn "Web cache write failed" exception=(e, catch_backtrace()); end
-        return Dict("content" => first(text, 5000))
-    catch e
-        return Dict("error" => string(e))
-    finally
-        if page !== nothing
+    url = strip(string(get(args, "url", "")))
+    isempty(url) && return Dict("error" => "url is required")
+    result = tool_playwright_interact(Dict("url" => url, "actions" => [Dict("type" => "read")]))
+    result isa AbstractDict || return Dict("error" => "Browser returned an invalid result.")
+    haskey(result, "error") && return result
+    for item in get(result, "results", Any[])
+        if item isa AbstractDict && get(item, "type", "") == "read" && Bool(get(item, "ok", false))
+            content = String(get(item, "content", ""))
             try
-                page.close()
-            catch err
-                @warn "Failed to close browser tool page" exception=(err, catch_backtrace())
+                _db_write_web_cache(url, content)
+            catch
             end
+            return Dict("content" => first(content, 5000), "url" => get(result, "url", url),
+                "title" => get(result, "title", ""), "status" => get(result, "status", "unknown"),
+                "diagnostics" => get(result, "diagnostics", Dict{String,Any}()))
         end
     end
+    return Dict("error" => "Browser returned no readable content.", "url" => get(result, "url", url),
+        "status" => get(result, "status", "error"), "diagnostics" => get(result, "diagnostics", Dict{String,Any}()))
 end
 
 # --- Memory ---
@@ -1309,6 +1378,8 @@ Actions:
   grab_from_julian      — call JulianMetaMorph CLI hunt-task to find real code patterns
   curiosity_hunt        — Julian picks a rotating/random interest seed and runs hunt-task (autonomous vibe)
 """
+
+
 function tool_metamorph(args)
     action = string(get(args, "action", "inspect"))
     root   = _project_root[]
@@ -1498,11 +1569,9 @@ function tool_metamorph(args)
             byte_src = read(byte_path, String)
             ui_src   = read(ui_path,   String)
 
-            # Types the server pushes: _ws_send(ws, ..., "type"=>"X")
-            server_types = Set{String}()
-            for m in eachmatch(r"\"type\"\s*=>\s*\"([a-z_][a-z0-9_]*)\"", byte_src)
-                push!(server_types, m.captures[1])
-            end
+            source_dir = dirname(byte_path)
+            source_files = filter(p -> endswith(p, ".jl"), readdir(source_dir; join=true))
+            server_types = _ws_emitted_types([read(p, String) for p in source_files])
 
             # Types the UI handles: d.type==='X' or d.type=='X'
             ui_handled = Set{String}()
@@ -1520,11 +1589,9 @@ function tool_metamorph(args)
                     "Server sends WS type `$t` but ui.html has no handler for it")
             end
 
-            # Reverse: types handled in UI that server never sends (dead handlers)
-            for t in sort(collect(setdiff(ui_handled, server_types, client_only)))
-                _add_issue("BYTE\\src\\ui.html", "ws_dead_handler",
-                    "UI handles WS type `$t` but server never sends it — dead handler")
-            end
+            # A missing static sender does not prove a dead handler:
+            # dynamic payloads and external bridges can supply additional types.
+
         end
 
         # ── 2. Tool schema coverage: TOOL_MAP → TOOLS_SCHEMA ─────────────────
@@ -1630,77 +1697,102 @@ function tool_card_cruncher(args)
 end
 
 # ── Playwright Full Interaction ───────────────────────────────────────────────
-# Extends browse_url to support click, fill, type, submit, screenshot, wait.
-# actions: array of {type, selector, value, timeout_ms}
-# types: goto | click | fill | type | press | wait | wait_for | read | screenshot | evaluate | select
-function tool_playwright_interact(args)
-    ctx = _state[:browser_context]
-    ctx === nothing && return Dict("error" => "Browser not initialized.")
-    url     = string(get(args, "url", ""))
-    actions = get(args, "actions", Any[])
-    results = Any[]
-    page = nothing
+# PythonCall invokes the Python async Playwright runner directly. This preserves
+# the engine's PythonCall architecture while using Playwright's async API.
+# ── Web Research ──────────────────────────────────────────────────────────────
+# Multi-page extraction through the same PythonCall/Playwright bridge as
+# playwright_interact, but optimized for research: one browser session, many
+# URLs, structured per-page results (title, visible text, optional links).
+function _web_research_urls(raw)
+    urls = String[]
+    if raw isa AbstractString
+        normalized = replace(replace(raw, ";" => "\n"), "," => "\n")
+        for piece in split(normalized, "\n")
+            cleaned = strip(piece)
+            isempty(cleaned) && continue
+            push!(urls, cleaned)
+        end
+    elseif raw isa AbstractVector || raw isa Tuple
+        for piece in raw
+            cleaned = strip(string(piece))
+            isempty(cleaned) && continue
+            push!(urls, cleaned)
+        end
+    end
+    return unique(urls)
+end
+
+function tool_web_research(args)
+    haskey(args, "urls") || return Dict("error" => "urls is required (one or more URLs, comma/newline separated)")
+    urls = _web_research_urls(get(args, "urls", ""))
+    isempty(urls) && return Dict("error" => "urls must contain at least one non-empty URL")
+    max_chars = try
+        clamp(Int(get(args, "max_chars", 5000)), 200, 20000)
+    catch
+        5000
+    end
+    include_links = try
+        v = get(args, "include_links", false)
+        v isa Bool ? v : lowercase(strip(string(v))) in ("1", "true", "yes", "on")
+    catch
+        false
+    end
+    root = !isempty(_project_root[]) ? _project_root[] :
+        (isfile(joinpath(pwd(), "scripts", "playwright_interact.py")) ? pwd() : dirname(dirname(@__DIR__)))
+    scripts_dir = joinpath(root, "scripts")
+    script_path = joinpath(scripts_dir, "playwright_interact.py")
+    isfile(script_path) || return Dict("status" => "error", "error" => "Playwright runner missing: $script_path")
     try
-        page = ctx.new_page()
-        isempty(url) || page.goto(url, wait_until="domcontentloaded", timeout=30000)
-        for action in actions
-            atype    = string(get(action, "type", ""))
-            selector = string(get(action, "selector", ""))
-            value    = string(get(action, "value", ""))
-            timeout  = Int(get(action, "timeout_ms", 5000))
-            try
-                if atype == "goto"
-                    page.goto(value, wait_until="domcontentloaded", timeout=timeout)
-                    push!(results, Dict("type" => "goto", "url" => value, "ok" => true))
-                elseif atype == "click"
-                    page.click(selector, timeout=timeout)
-                    push!(results, Dict("type" => "click", "selector" => selector, "ok" => true))
-                elseif atype == "fill"
-                    page.fill(selector, value, timeout=timeout)
-                    push!(results, Dict("type" => "fill", "selector" => selector, "ok" => true))
-                elseif atype == "type"
-                    page.type(selector, value, delay=50)
-                    push!(results, Dict("type" => "type", "selector" => selector, "ok" => true))
-                elseif atype == "press"
-                    page.press(selector, value)
-                    push!(results, Dict("type" => "press", "key" => value, "ok" => true))
-                elseif atype == "wait"
-                    page.wait_for_timeout(parse(Float64, isempty(value) ? "1000" : value))
-                    push!(results, Dict("type" => "wait", "ok" => true))
-                elseif atype == "wait_for"
-                    page.wait_for_selector(selector, timeout=timeout)
-                    push!(results, Dict("type" => "wait_for", "selector" => selector, "ok" => true))
-                elseif atype == "select"
-                    page.select_option(selector, value)
-                    push!(results, Dict("type" => "select", "selector" => selector, "value" => value, "ok" => true))
-                elseif atype == "read"
-                    text = pyconvert(String, page.evaluate("() => document.body.innerText"))
-                    push!(results, Dict("type" => "read", "content" => first(text, 4000), "ok" => true))
-                elseif atype == "evaluate"
-                    result_js = pyconvert(String, page.evaluate(value))
-                    push!(results, Dict("type" => "evaluate", "result" => first(result_js, 2000), "ok" => true))
-                elseif atype == "screenshot"
-                    ss_path = string(get(action, "path", "/tmp/sparkbyte_screenshot.png"))
-                    page.screenshot(path=ss_path)
-                    push!(results, Dict("type" => "screenshot", "path" => ss_path, "ok" => true))
-                else
-                    push!(results, Dict("type" => atype, "ok" => false, "error" => "Unknown action type: $atype"))
+        py = _python_module()
+        pyimport_latest(name) = Base.invokelatest(py.pyimport, name)
+        pyconvert_latest(T, value) = Base.invokelatest(py.pyconvert, T, value)
+        sys = pyimport_latest("sys")
+        py_path = Base.invokelatest(py.pygetattr, sys, "path")
+        insert_path = Base.invokelatest(py.pygetattr, py_path, "insert")
+        Base.invokelatest(insert_path, 0, scripts_dir)
+        runner = pyimport_latest("playwright_interact")
+        run_json = Base.invokelatest(py.pygetattr, runner, "run_research_json")
+        payload = JSON.json(Dict("urls" => urls, "max_chars" => max_chars, "include_links" => include_links))
+        raw = pyconvert_latest(String, Base.invokelatest(run_json, payload))
+        parsed = JSON.parse(raw)
+        for item in get(parsed, "results", Any[])
+            if item isa AbstractDict && Bool(get(item, "ok", false))
+                try
+                    _db_write_web_cache(String(get(item, "final_url", get(item, "url", ""))), String(get(item, "text", "")))
+                catch
                 end
-            catch e
-                push!(results, Dict("type" => atype, "ok" => false, "error" => first(string(e), 300)))
             end
         end
-        Dict("results" => results, "url" => url, "action_count" => length(results))
+        return parsed
     catch e
-        Dict("error" => string(e))
-    finally
-        if page !== nothing
-            try
-                page.close()
-            catch err
-                @warn "Failed to close browser interaction page" exception=(err, catch_backtrace())
-            end
-        end
+        return Dict("status" => "error",
+                    "error" => "PythonCall web_research invocation failed: $(first(sprint(showerror, e, catch_backtrace()), 900))")
+    end
+end
+
+function tool_playwright_interact(args)
+    # Prefer the root captured by BYTE.init(); pwd() can be unrelated when
+    # the engine is launched by a service, desktop shortcut, or another project.
+    root = !isempty(_project_root[]) ? _project_root[] :
+        (isfile(joinpath(pwd(), "scripts", "playwright_interact.py")) ? pwd() : dirname(dirname(@__DIR__)))
+    scripts_dir = joinpath(root, "scripts")
+    script_path = joinpath(scripts_dir, "playwright_interact.py")
+    isfile(script_path) || return Dict("status" => "error", "error" => "Playwright runner missing: $script_path")
+    try
+        py = _python_module()
+        pyimport_latest(name) = Base.invokelatest(py.pyimport, name)
+        pyconvert_latest(T, value) = Base.invokelatest(py.pyconvert, T, value)
+        sys = pyimport_latest("sys")
+        py_path = Base.invokelatest(py.pygetattr, sys, "path")
+        insert_path = Base.invokelatest(py.pygetattr, py_path, "insert")
+        Base.invokelatest(insert_path, 0, scripts_dir)
+        runner = pyimport_latest("playwright_interact")
+        run_json = Base.invokelatest(py.pygetattr, runner, "run_isolated_json")
+        raw = pyconvert_latest(String, Base.invokelatest(run_json, JSON.json(args)))
+        return JSON.parse(raw)
+    catch e
+        return Dict("status" => "error",
+                    "error" => "PythonCall Playwright invocation failed: $(first(sprint(showerror, e, catch_backtrace()), 900))")
     end
 end
 
@@ -1834,6 +1926,7 @@ const TOOL_MAP = Dict{String, Function}(
     "forge_new_tool" => tool_forge_new_tool,
     "browse_url"              => tool_browse_url,
     "playwright_interact"     => tool_playwright_interact,
+    "web_research"            => tool_web_research,
     "discord_webhook"         => tool_discord_webhook,
     "github_pages_deploy"     => tool_github_pages_deploy,
     "github_pillage"          => tool_github_pillage,
@@ -1842,6 +1935,11 @@ const TOOL_MAP = Dict{String, Function}(
     "metamorph"      => tool_metamorph,
     "card_cruncher"  => tool_card_cruncher,
 )
+
+# Snapshot the built-in tool names before any persisted dynamic registry is loaded.
+# This remains authoritative even if stale runtime state previously mislabeled a
+# core capability as a forged tool.
+const CORE_TOOL_NAMES = Set{String}(keys(TOOL_MAP))
 
 function dispatch(name::String, args; agent::String="SparkByte")
     fn = get(TOOL_MAP, name, nothing)

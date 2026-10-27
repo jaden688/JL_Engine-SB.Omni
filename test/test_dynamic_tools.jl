@@ -169,3 +169,36 @@
 # -- tool_jl_eval_slug | 2026-10-19 03:42:30 | PASS --
 # args:   {}
 # result: {"slug":""}
+# -- tool_jl_eval_slug | 2026-10-19 03:57:20 | FAIL --
+# args:   {}
+# result: {"error":"KeyError(\"text\")"}
+# -- tool_jl_eval_number_summary | 2026-10-19 03:57:21 | FAIL --
+# args:   {}
+# result: {"error":"KeyError(\"values_csv\")"}
+# -- tool_jl_eval_slug | 2026-10-19 03:57:29 | FAIL --
+# args:   {}
+# result: {"error":"missing text argument","slug":""}
+# -- tool_jl_eval_number_summary | 2026-10-19 03:57:29 | FAIL --
+# args:   {}
+# result: {"error":"missing values_csv argument"}
+# -- tool_jl_eval_slug | 2026-10-19 03:57:37 | FAIL --
+# args:   {}
+# result: {"error":"MethodError(replace, (\"\", r\"[^a-z0-9]+\", \"-\"), 0x00000000000097ae)"}
+# -- tool_jl_eval_number_summary | 2026-10-19 03:57:38 | PASS --
+# args:   {}
+# result: {"count":0,"max":null,"min":null,"sum":0.0}
+# -- tool_jl_eval_slug | 2026-10-19 03:57:43 | PASS --
+# args:   {}
+# result: {"slug":""}
+# -- tool_jina_fetch | 2026-10-19 07:20:11 | FAIL --
+# args:   {}
+# result: {"error":"missing arg: url","ok":false}
+# -- tool_jina_fetch | 2026-10-19 07:20:28 | PASS --
+# args:   {}
+# result: {"fetched":false,"note":"no url provided; nothing fetched","ok":true}
+# -- tool_jl_live_slug_20261019_0853 | 2026-10-19 08:55:24 | PASS --
+# args:   {}
+# result: {"slug":""}
+# -- tool_jl_live_slug_20261023 | 2026-10-23 13:54:37 | PASS --
+# args:   {}
+# result: {"slug":""}

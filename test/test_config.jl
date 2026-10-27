@@ -144,6 +144,9 @@ DEFAULT_OPENROUTER_MODEL=deepseek/deepseek-v4-flash
 
     ok = sync_env_file!(env_file, updates)
     @test ok == true
+    if Sys.isunix()
+        @test (stat(env_file).mode & 0o777) == 0o600
+    end
 
     result_content = read(env_file, String)
 
