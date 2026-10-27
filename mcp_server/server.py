@@ -1,7 +1,4 @@
-"""
-SparkByte MCP Server — stdio transport, read-only, no source exposure.
-Exposes live engine state, thoughts, forged tools, and Julian quarry to any MCP-compatible AI CLI.
-"""
+"""SparkByte MCP server for engine data, runtime turns, and optional hardware tools."""
 
 import sqlite3
 import json
@@ -14,7 +11,8 @@ from mcp.server.fastmcp import FastMCP
 ROOT = Path(__file__).parent.parent
 
 # Resolve sparkbyte_memory.db path based on environment or directory existence
-state_dir = os.environ.get("SPARKBYTE_STATE_DIR")
+state_dir = os.environ.get("SPARKBYTE_STATE_DIR", "").strip() or None
+STATE_DIR = Path(state_dir) if state_dir else ROOT / "data"
 if state_dir:
     SB_DB = Path(state_dir) / "sparkbyte_memory.db"
 else:
@@ -131,7 +129,11 @@ def list_agents() -> str:
 @mcp.tool()
 def list_forged_tools_registry() -> str:
     """Read the on-disk dynamic tool registry when available."""
-    registry_path = ROOT / "dynamic_tools_registry.json"
+    registry_path = STATE_DIR / "dynamic_tools_registry.json"
+    if not registry_path.exists() and not state_dir:
+        legacy_registry_path = ROOT / "dynamic_tools_registry.json"
+        if legacy_registry_path.exists():
+            registry_path = legacy_registry_path
     if not registry_path.exists():
         return json.dumps({"error": f"dynamic_tools_registry.json not found at {registry_path}"})
     try:
@@ -230,10 +232,14 @@ def run_turn(message: str) -> str:
         }
     }
     req_data = json.dumps(payload).encode("utf-8")
+    headers = {"Content-Type": "application/json"}
+    api_key = os.environ.get("A2A_API_KEY", "").strip()
+    if api_key:
+        headers["Authorization"] = f"Bearer {api_key}"
     req = urllib.request.Request(
         url,
         data=req_data,
-        headers={"Content-Type": "application/json"}
+        headers=headers,
     )
     try:
         # 120 second timeout for deep reasoning / tools execution models
@@ -355,11 +361,12 @@ def ruida_send_job(
     speed_mm_s: float = 18.0,
     power_pct: float = 58.0,
     shape: str = "rect",
-    auto_start: bool = True,
+    auto_start: bool = False,
 ) -> str:
     """
-    Send a laser cut job to the Ruida controller over serial, then auto-start it.
-    Builds an RD job file, transmits it, then sends START_PROCESS (0xD8 0x00) to begin cutting.
+    Send a laser job to the Ruida controller over serial.
+    By default, the job is uploaded but not started. Set auto_start=true to also
+    send START_PROCESS (0xD8 0x00) and begin cutting immediately.
 
     port: COM port (default COM3)
     filename: name shown on Ruida display (max 9 chars)
@@ -368,17 +375,42 @@ def ruida_send_job(
     speed_mm_s: cut speed (mm/s, typical 15-20 for 6mm MDF)
     power_pct: laser power 0-100% — HARD LIMIT 60% on this machine
     shape: 'rect' = rectangle border | 'circle' = circle | 'cross' = crosshair test
-    auto_start: if True (default), sends START_PROCESS after upload so machine begins cutting immediately
+    auto_start: if True, sends START_PROCESS after upload so the machine begins cutting immediately
     """
+    import math
+
+    numeric_args = {
+        "origin_x_mm": origin_x_mm,
+        "origin_y_mm": origin_y_mm,
+        "width_mm": width_mm,
+        "height_mm": height_mm,
+        "speed_mm_s": speed_mm_s,
+        "power_pct": power_pct,
+    }
+    if not all(
+        isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
+        for value in numeric_args.values()
+    ):
+        return json.dumps({"error": "All dimensions, speed, and power must be finite numbers."})
+    if origin_x_mm < 0 or origin_y_mm < 0:
+        return json.dumps({"error": "Job origin coordinates must be non-negative."})
+    if width_mm <= 0 or height_mm <= 0:
+        return json.dumps({"error": "Job width and height must be greater than zero."})
+    if not 0 < speed_mm_s <= 200:
+        return json.dumps({"error": "Speed must be greater than 0 and at most 200mm/s."})
+    if not 0 <= power_pct <= 60:
+        return json.dumps({"error": "Power must be between 0 and the hard limit of 60%."})
+    if not isinstance(auto_start, bool):
+        return json.dumps({"error": "auto_start must be a boolean; set true only to start the job immediately."})
+    if not isinstance(filename, str) or not filename or any(ord(char) < 0x20 or ord(char) > 0x7E for char in filename):
+        return json.dumps({"error": "Filename must contain printable ASCII characters."})
+    if shape not in ("rect", "circle", "cross"):
+        return json.dumps({"error": f"Unknown shape '{shape}'. Use: rect | circle | cross"})
+
     try:
-        import serial, time, math
+        import serial, time
     except ImportError:
         return json.dumps({"error": "pyserial not installed"})
-
-    if power_pct > 60:
-        return json.dumps({"error": f"Power {power_pct}% exceeds hard limit of 60% — refused."})
-    if speed_mm_s > 200:
-        return json.dumps({"error": "Speed too high — max 200mm/s for cut layer."})
 
     SND_MAGIC = 0x11
     RCV_MAGIC = 0x88

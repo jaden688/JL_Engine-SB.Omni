@@ -1,6 +1,18 @@
 ENV["JULIA_CONDAPKG_BACKEND"] = "Null"
 ENV["JULIA_PYTHONCALL_EXE"] = "python"
 
+# ── Early .env loading ─────────────────────────────────────────────────────────
+let env_path = joinpath(@__DIR__, ".env")
+    if isfile(env_path)
+        for raw_line in eachline(env_path)
+            line = strip(raw_line)
+            (isempty(line) || startswith(line, "#")) && continue
+            m = match(r"^([A-Za-z_][A-Za-z0-9_]*)=(.*)$", line)
+            m !== nothing && (ENV[m[1]] = strip(m[2], ['"', '\'']))
+        end
+    end
+end
+
 import Pkg
 
 function _env_true(name::AbstractString; default::Bool=false)
@@ -18,4 +30,12 @@ run_health_check()
 
 using JLEngine
 
-JLEngine.app_main()
+try
+    JLEngine.app_main()
+catch err
+    if err isa JLEngine.RuntimePortConflict
+        println(stderr, "SparkByte startup stopped: ", sprint(showerror, err))
+        exit(1)
+    end
+    rethrow()
+end

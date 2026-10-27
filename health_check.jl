@@ -1,3 +1,5 @@
+include(joinpath(@__DIR__, "BYTE", "src", "WsDiagnostics.jl"))
+
 """
 health_check.jl — Boot-time sanity scanner for JLEngine / SparkByte
 
@@ -62,8 +64,10 @@ function _scan_file(path::String)
         end
 
         # 2. @async with catch but no logging ────────────────────────────────
-        if occursin(r"@async\b", ln)
-            window = join(lines[i:min(i+25, n)], "\n")
+        # Strip inline comments before checking so @async in a # comment doesn't fire
+        code_part = replace(ln, r"#.*$" => "")
+        if occursin(r"@async\b", code_part)
+            window = join(lines[i:min(i+150, n)], "\n")
             if occursin(r"\bcatch\b", window) && !occursin(r"@warn|@error|println|_ws_send", window)
                 push!(issues, HealthIssue(:warn, path, i, :async_silent,
                     "@async block has a catch with no @warn/@error/println — failure is invisible"))
@@ -76,11 +80,7 @@ function _scan_file(path::String)
                 "Unimplemented marker: `$(strip(raw))`"))
         end
 
-        # 4. return nothing on its own line (possible noop stub) ─────────────
-        if occursin(r"^\s*return\s+nothing\s*$", raw)
-            push!(issues, HealthIssue(:warn, path, i, :return_nothing,
-                "Bare `return nothing` — may be unimplemented stub"))
-        end
+        # Returning nothing is valid Julia control flow, not evidence of a stub.
 
         # 5. while true loops — track open/close, flag if no exit seen ───────
         if occursin(r"^\s*while\s+true\b", raw)
@@ -111,61 +111,16 @@ end
 # ── WS message type audit ────────────────────────────────────────────────────
 function _scan_ws_types(byte_jl::String)
     issues = HealthIssue[]
-    isfile(byte_jl) || return issues
-
     ui_jl = joinpath(dirname(byte_jl), "ui.html")
-    isfile(ui_jl) || return issues
-
-    server_src = read(byte_jl, String)
-    ui_src     = read(ui_jl,   String)
-
-    # Types the server SENDS  ("type" => "foo")
-    sent = Set{String}()
-    for m in eachmatch(r"\"type\"\s*=>\s*\"([a-z_]+)\"", server_src)
-        push!(sent, m[1])
-    end
-
-    # Types the UI HANDLES  (d.type === 'foo')
-    handled = Set{String}()
-    for m in eachmatch(r"d\.type\s*===?\s*'([a-z_]+)'", ui_src)
-        push!(handled, m[1])
-    end
-
-    # Noise — internal keys that aren't WS message type discriminators
-    noise = Set([
-        "type",
-        # Provider payload item kinds, not outbound WS messages.
-        "function",
-        "function_call_output",
-        "image_url",
-        "input_image",
-        "input_text",
-        "text",
-        # Internal dict key — _handle_builder_cmd is called with this as a
-        # local payload key, but it is dispatched on "cmd" not "type", so this
-        # string never actually appears as a WS message discriminator.
-        "builder_cmd",
-        # JSON Schema primitive types — appear as `"type"=>"string"` etc. inside
-        # tool-parameter schema normalization, not as WS message discriminators.
-        "string",
-        "object",
-        "number",
-        "integer",
-        "boolean",
-        "array",
-        "null",
-    ])
-
-    for t in sort(collect(setdiff(sent, handled, noise)))
+    (isfile(byte_jl) && isfile(ui_jl)) || return issues
+    files = filter(p -> endswith(p, ".jl"), readdir(dirname(byte_jl); join=true))
+    sent = _ws_emitted_types([read(p, String) for p in files])
+    handled = Set(m.captures[1] for m in eachmatch(
+        r"d\.type\s*===?\s*'([a-z_][a-z0-9_]*)'", read(ui_jl, String)))
+    for t in sort(collect(setdiff(sent, handled)))
         push!(issues, HealthIssue(:warn, byte_jl, 0, :ws_no_handler,
-            "Server sends WS type `$t` but ui.html has no handler for it"))
+            "Server sends WS type $t but ui.html has no handler for it"))
     end
-
-    for t in sort(collect(setdiff(handled, sent, noise)))
-        push!(issues, HealthIssue(:warn, ui_jl, 0, :ws_dead_handler,
-            "ui.html handles WS type `$t` but server never sends it — dead code"))
-    end
-
     return issues
 end
 

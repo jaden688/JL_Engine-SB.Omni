@@ -3,6 +3,7 @@ from __future__ import annotations
 import argparse
 import dataclasses
 import json
+import os
 from pathlib import Path
 
 import uvicorn
@@ -16,9 +17,29 @@ from .service import create_app
 from .splash_garden import SplashBenchConfig, SplashGardenConfig, render_splash_garden, run_splash_garden_bench
 
 
+def _default_dataset_dir() -> str:
+    env_dir = os.environ.get("JULIAN_DATASET_DIR")
+    if env_dir:
+        candidate = Path(env_dir).expanduser()
+        if candidate.exists():
+            return str(candidate)
+    for candidate in (
+        Path.home() / "Downloads" / "JL_ExternalData",
+        Path("data") / "genome",
+    ):
+        if candidate.exists():
+            return str(candidate)
+    return str(Path.home() / "Downloads" / "JL_ExternalData")
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="julian-metamorph")
     parser.add_argument("--db", default="data/quarry.db", help="Path to the SQLite quarry database.")
+    parser.add_argument(
+        "--dataset-dir",
+        default=_default_dataset_dir(),
+        help="Directory containing JSON/JSONL dataset files to ingest automatically.",
+    )
     sub = parser.add_subparsers(dest="command", required=True)
 
     prompt_cmd = sub.add_parser("julian-prompt", help="Render Julian's operating prompt.")
@@ -31,6 +52,12 @@ def build_parser() -> argparse.ArgumentParser:
     ingest_cmd = sub.add_parser("ingest-repo", help="Ingest a GitHub repo into the local quarry.")
     ingest_cmd.add_argument("repo")
     ingest_cmd.add_argument("--max-files", type=int, default=60)
+
+    ingest_dataset_cmd = sub.add_parser(
+        "ingest-datasets",
+        help="Import all JSON/JSONL files from the configured external data directory.",
+    )
+    ingest_dataset_cmd.add_argument("--dataset-dir", default=None, help="Override the dataset directory to scan.")
 
     scout_cmd = sub.add_parser("scout-task", help="Scout the local quarry for task-relevant fragments.")
     scout_cmd.add_argument("task")
@@ -98,7 +125,10 @@ def main() -> int:
     parser = build_parser()
     args = parser.parse_args()
     profile = JulianProfile()
-    quarry = QuarryStore(args.db)
+    dataset_dir = Path(args.dataset_dir).expanduser() if getattr(args, "dataset_dir", None) else None
+    if dataset_dir is not None and not dataset_dir.exists():
+        dataset_dir = None
+    quarry = QuarryStore(args.db, genome_dir=dataset_dir)
     app = JulianMetaMorph(profile=profile, quarry=quarry)
 
     if args.command == "julian-prompt":
@@ -111,6 +141,20 @@ def main() -> int:
 
     if args.command == "ingest-repo":
         print(json.dumps(app.ingest_repo(args.repo, max_files=args.max_files), indent=2))
+        return 0
+
+    if args.command == "ingest-datasets":
+        override_dir = Path(args.dataset_dir).expanduser() if getattr(args, "dataset_dir", None) else None
+        if override_dir is not None and override_dir.exists():
+            dataset_dir = override_dir
+        elif override_dir is not None:
+            dataset_dir = None
+        elif getattr(args, "dataset_dir", None):
+            dataset_dir = Path(args.dataset_dir).expanduser()
+        else:
+            dataset_dir = Path(_default_dataset_dir()).expanduser()
+        quarry = QuarryStore(args.db, genome_dir=dataset_dir)
+        print(json.dumps(quarry.ingest_genome(), indent=2))
         return 0
 
     if args.command == "scout-task":

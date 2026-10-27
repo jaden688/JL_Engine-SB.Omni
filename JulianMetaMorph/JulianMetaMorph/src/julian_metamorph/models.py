@@ -42,6 +42,8 @@ class ScoutHit:
     preview: str
     symbols: tuple[str, ...]
     why: str
+    source: str = ""
+    source_url: str = ""
 
 
 @dataclass(frozen=True, slots=True)

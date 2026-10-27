@@ -1,0 +1,74 @@
+{
+  "artifact_type": "grimcut_prospect_research",
+  "created_at_utc": "2026-10-24T08:28:55.409110+00:00",
+  "source": "JL Engine A2A live workflow, DeepSeek V4 Flash, Playwright browser execution",
+  "source_task_id": "d90a90be-016b-4d38-b312-160f77e3a3d4",
+  "model": "deepseek/deepseek-v4-flash-0731",
+  "browser_tool_calls": [
+    {
+      "tool": "playwright_interact",
+      "status": "success",
+      "call_id": "call_a9428a71795444e796292af3"
+    },
+    {
+      "tool": "playwright_interact",
+      "status": "success",
+      "call_id": "call_1814a9cc35b04958b17dd3f8"
+    },
+    {
+      "tool": "playwright_interact",
+      "status": "success",
+      "call_id": "call_47c60f8e0be44347be54e498"
+    }
+  ],
+  "prospects": [
+    {
+      "name": "Guitarworks",
+      "city": "Calgary",
+      "official_website": "https://guitarworks.ca/",
+      "evidence_url": "https://guitarworks.ca/pages/repairs",
+      "evidence": "Repairs page: 'We have qualified instrument repair techs at our 2 Calgary locations. Our full-service instrument repair shop is located at our Macleod Trail location.' Address 7110 Macleod Trail S, phone (403) 216-8525, tech Brad Lindberg with 30+ years experience.",
+      "potential_fit": "Full-service instrument repair shop with warranty-authorized techs handling restrings, reglues, refrets; strong fit for repair-focused outreach.",
+      "confidence": "high"
+    },
+    {
+      "name": "A Pratte Guitars & Strings",
+      "city": "Calgary",
+      "official_website": "https://apratteguitars.com/",
+      "evidence_url": "https://apratteguitars.com/",
+      "evidence": "Page title 'A Pratte Guitars & Strings Calgary Alberta Canada'; body includes 'CALGARY'S NEWEST TAYLOR GUITARS DEALER', a REPAIRS section, and phone 1-403-207-5830.",
+      "potential_fit": "Calgary guitar dealer with repairs, pre-shipment playability inspections, and financing; good fit for retail/repair partnership.",
+      "confidence": "high"
+    },
+    {
+      "name": "Long & McQuade Calgary East",
+      "city": "Calgary",
+      "official_website": "https://www.long-mcquade.com/location/Alberta/Calgary-East/",
+      "evidence_url": "https://www.long-mcquade.com/location/Alberta/Calgary-East/",
+      "evidence": "Store page: 3404 5 Avenue NE, Calgary East, Alberta T2A 5N8; services listed include 'Minor guitar repairs' and 'Repairs - We service what we sell'.",
+      "potential_fit": "National chain Calgary location offering minor guitar repairs, rentals, and lessons; moderate fit for repair referrals.",
+      "confidence": "medium"
+    },
+    {
+      "name": "R Guitars (Calgary Guitar Repair & Luthiery)",
+      "city": "Calgary",
+      "official_website": "https://calgaryguitarrepair.com/",
+      "evidence_url": "https://calgaryguitarrepair.com/contact-us/",
+      "evidence": "Contact page: 'Repair, Setup & Lessons in Calgary', 116 21 Ave NE, Calgary AB, phone (403) 837-9958, shop rate $224/hr with lifetime warranty, 2-5 day turnaround, tone woods air dried in Calgary.",
+      "potential_fit": "Dedicated repair, setup, and luthiery shop in central Calgary; excellent fit for high-end repair and custom work.",
+      "confidence": "high"
+    }
+  ],
+  "limitations": [
+    "Vokey Guitars excluded: captured homepage establishes a craft guitar business in Alberta and an Airdrie Life magazine interview but does not establish a specific city. Guitarworks included because its repairs page text explicitly names Calgary. Evidence limited to visible body text captured across the three calls; no forms submitted and no businesses contacted."
+  ],
+  "verification_summary": {
+    "task_state": "TASK_STATE_COMPLETED",
+    "browser_calls": 3,
+    "verified_prospect_count": 4,
+    "json_valid": true,
+    "verification_method": "Official-site page titles, URLs, and visible body text captured by Playwright in this task. Only prospects with city and guitar-related relevance in captured text retained.",
+    "contacted_any_business": false,
+    "submitted_any_forms": false
+  }
+}

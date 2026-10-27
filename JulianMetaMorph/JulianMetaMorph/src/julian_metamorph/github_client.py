@@ -22,6 +22,7 @@ def _guess_language(path: str) -> str:
         ".md": "Markdown",
         ".yml": "YAML",
         ".yaml": "YAML",
+        ".jl": "Julia",
         ".go": "Go",
         ".rs": "Rust",
         ".java": "Java",
@@ -46,7 +47,7 @@ class GitHubClient:
     API_ROOT = "https://api.github.com"
     DEFAULT_EXTENSIONS = {
         ".py", ".js", ".ts", ".tsx", ".jsx", ".go", ".rs", ".java", ".cs", ".rb", ".php", ".sh",
-        ".c", ".h", ".cc", ".cpp", ".cxx", ".hpp", ".hh", ".fidl", ".gn", ".gni",
+        ".c", ".h", ".cc", ".cpp", ".cxx", ".hpp", ".hh", ".fidl", ".gn", ".gni", ".jl",
     }
 
     def __init__(

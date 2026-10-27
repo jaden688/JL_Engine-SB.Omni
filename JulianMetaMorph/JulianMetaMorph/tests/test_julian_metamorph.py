@@ -5,6 +5,12 @@ from pathlib import Path
 
 from julian_metamorph import GitHubClient, JulianMetaMorph, LicenseGate, QuarryStore, SkillForge
 from julian_metamorph.models import RepoFile, RepoSnapshot
+from julian_metamorph.github_client import _guess_language
+
+
+def test_julia_sources_are_ingestible() -> None:
+    assert ".jl" in GitHubClient.DEFAULT_EXTENSIONS
+    assert _guess_language("BYTE/src/Tools.jl") == "Julia"
 
 
 class FakeGitHubClient(GitHubClient):
@@ -100,3 +106,48 @@ def test_forge_writes_real_skill_and_manifest(tmp_path: Path) -> None:
     output = namespace["run"]({"query": "cookie"})
     assert output["profile"] == "Julian"
     assert output["matches"]
+
+
+def test_dataset_records_ingest_and_hunt_preserve_source(tmp_path: Path) -> None:
+    genome_dir = tmp_path / "genome"
+    genome_dir.mkdir()
+    (genome_dir / "cyber-security-sample.json").write_text(
+        json.dumps(
+            {
+                "records": [
+                    {
+                        "id": "sec-001",
+                        "title": "Credential stuffing login bypass",
+                        "content": "Attackers can brute force password resets and log in with stolen session cookies.",
+                        "source": "Vyber07/cyber-security",
+                        "source_url": "https://example.org/reports/sec-001",
+                        "tags": ["credential", "session", "login", "bypass"],
+                    },
+                    {
+                        "id": "sec-002",
+                        "title": "Token replay in API gateway",
+                        "content": "Refresh tokens may leak across hosts during replay attacks.",
+                        "source": "Vyber07/cyber-security",
+                        "source_url": "https://example.org/reports/sec-002",
+                        "tags": ["token", "replay", "gateway"],
+                    },
+                ]
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    quarry = QuarryStore(tmp_path / "quarry.db", genome_dir=genome_dir)
+    result = quarry.ingest_genome()
+    assert result["records_ingested"] >= 2
+
+    hits = quarry.search_hf("credential stuffing login bypass", limit=5)
+    assert hits
+    assert hits[0]["source"] == "Vyber07/cyber-security"
+    assert hits[0]["source_url"] == "https://example.org/reports/sec-001"
+
+    app = JulianMetaMorph(github=FakeGitHubClient(), quarry=quarry)
+    hunt = app.hunt_task("credential stuffing login bypass", repo_limit=1, files_per_repo=1, hit_limit=5)
+    assert hunt.hits
+    assert any(hit.source == "Vyber07/cyber-security" for hit in hunt.hits)
+    assert any(hit.source_url.startswith("https://example.org/") for hit in hunt.hits)

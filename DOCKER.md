@@ -53,7 +53,8 @@ docker compose up --build
 
 ## A2A (production notes)
 
-- Set **`A2A_API_KEY`** in `.env` for any **public** listener; clients send `Authorization: Bearer <key>`.
+- Docker Compose binds A2A and SparkByte to all interfaces. Set a strong **`A2A_API_KEY`** in `.env` before starting Compose; Compose requires this key. Clients send `Authorization: Bearer <key>`.
+- Local development can leave A2A keys unset only while both listeners remain bound to loopback (`127.0.0.1` / `::1`).
 - Set **`A2A_PUBLIC_URL`** to the **external** base URL (e.g. `https://agent.example.com`) so `/.well-known/agent.json` advertises the correct endpoint behind a reverse proxy.
 - JSON-RPC: **`POST /`** with methods such as `tasks/send` / `tasks/get` (see `a2a_server.jl`).
 

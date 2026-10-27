@@ -18,16 +18,53 @@ function gear_modifiers(gear::AbstractString=DEFAULT_GEAR)
     return GearModifiers(0.8, 0.65, false)
 end
 
+"""
+    EngineConfig
+
+Authoritative typed configuration for JLEngine runtime, provider routing,
+cognitive lattice, and persistence.
+"""
 Base.@kwdef struct EngineConfig
-    root_dir::String = pwd()
-    master_file::String = "JLframe_Engine_Framework.json"
-    behavior_states_file::String = "behavior_states.json"
-    signal_lexicon_file::String = "signal_lexicon.json"
-    mpf_registry_file::String = joinpath("agents", "Agents.mpf.json")
-    agents_dir::String = "agents"
-    safety_on::Bool = true
-    default_agent_name::String = "SparkByte"
-    history_length::Int = 20
+    # ── 1. Model Roles & Assignments ─────────────────────────────────
+    current_model::String                  = "deepseek/deepseek-v4-flash"
+    brain_model::String                    = "deepseek/deepseek-v4-flash"
+    tool_model::String                     = "deepseek/deepseek-v4-flash"
+    reviewer_model::String                 = "deepseek/deepseek-v4-flash"
+    fallback_models::Vector{String}        = String[
+        "anthropic/claude-3.7-sonnet",
+        "openai/gpt-4o",
+        "meta-llama/llama-3.3-70b-instruct"
+    ]
+
+    # ── 2. Provider Settings ─────────────────────────────────────────
+    active_provider::String                = "openrouter"
+    openrouter_endpoint::String            = "https://openrouter.ai/api/v1/chat/completions"
+    openrouter_timeout::Int                = 120
+    ollama_endpoint::String                = "http://127.0.0.1:11434"
+    gemini_endpoint::String                = "https://generativelanguage.googleapis.com/v1beta"
+
+    # ── 3. Sampling & Generation Parameters ──────────────────────────
+    default_temperature::Float64           = 0.7
+    default_top_p::Float64                 = 0.95
+    max_tokens::Int                        = 4096
+    reasoning_effort::String               = "medium"  # "none", "low", "medium", "high"
+
+    # ── 4. Network & Runtime Settings ────────────────────────────────
+    host::String                           = "127.0.0.1"
+    port::Int                              = 8081
+    debug_mode::Bool                       = false
+    log_level::String                      = "info"    # "debug", "info", "warn", "error"
+
+    # ── 5. Engine File & Legacy Paths (Backward Compatibility) ───────
+    root_dir::String                       = pwd()
+    master_file::String                    = "JLframe_Engine_Framework.json"
+    behavior_states_file::String           = "behavior_states.json"
+    signal_lexicon_file::String            = "signal_lexicon.json"
+    mpf_registry_file::String              = joinpath("agents", "Agents.mpf.json")
+    agents_dir::String                     = "agents"
+    safety_on::Bool                        = true
+    default_agent_name::String             = "SparkByte"
+    history_length::Int                    = 20
 end
 
 Base.@kwdef struct MPFProfile

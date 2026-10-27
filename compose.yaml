@@ -22,7 +22,7 @@ services:
       A2A_PORT: 8082
       A2A_PUBLIC_URL: ${A2A_PUBLIC_URL:-http://localhost:8082}
       # Optional: require Bearer token on A2A (set in .env)
-      A2A_API_KEY: ${A2A_API_KEY:-}
+      A2A_API_KEY: ${A2A_API_KEY:?Set A2A_API_KEY in .env before exposing A2A}
       # Julian curiosity loop: 0 = off (default). e.g. 3600 = hourly
       JULIAN_AUTONOMOUS_SECONDS: ${JULIAN_AUTONOMOUS_SECONDS:-0}
     volumes:

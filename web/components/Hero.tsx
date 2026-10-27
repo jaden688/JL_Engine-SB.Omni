@@ -25,7 +25,7 @@ export default function Hero() {
         >
           <span className="w-1.5 h-1.5 rounded-full bg-[#34d399] animate-pulse-slow" />
           <span className="text-xs text-[#94a3b8] font-mono tracking-wide">
-            Self-hosted · Production ready
+            Local-first · Early access
           </span>
         </motion.div>
 

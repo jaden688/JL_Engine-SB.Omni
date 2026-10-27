@@ -24,7 +24,7 @@ Intensity (5) x Control (4) matrix.
 1. **Boot**: `julia --project=. sparkbyte.jl`
 2. **UI**: http://127.0.0.1:8081
 3. **MCP**: Point your IDE to `python mcp_server/server.py`
-4. **Agent Gear**: Use `/gear <AGENTNAME>` to switch personalities (SparkByte, Slappy, The Gremlin, etc.)
+4. **Agent Gear**: Use `/gear <AGENTNAME>` to switch agents (SparkByte, Slappy, The Gremlin, etc.)
 
 ## Backend
 - **OpenRouter Primary**: Consolidated LLM gateway. Requires `OPENROUTER_API_KEY`.

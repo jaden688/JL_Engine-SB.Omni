@@ -91,18 +91,22 @@ function resolve_mpf_state_profile(agent_data::AbstractDict, state::BehaviorStat
     identity = get(agent_data, "identity", Dict{String, Any}())
     identity_name = identity isa AbstractDict ? get(identity, "name", "Operator") : "Operator"
     resolved = merge(defaults, raw)
-    resolved["source"] = isempty(raw) ? "mpf_fallback" : "mpf_operator"
+    # The global grid selects the control cell only. Agent-authored values
+    # must exist before instructions can claim MPF authority.
+    resolved["source"] = !isempty(raw) ? "mpf_operator" :
+                         !isempty(defaults) ? "mpf_operator_default" :
+                         "mpf_fallback"
     resolved["profile_name"] = String(get(root, "name", identity_name))
     resolved["state_number"] = state.number
     resolved["state_id"] = state.id
     resolved["diagnostic_name"] = state.name
     resolved["label"] = String(get(resolved, "label", state.name))
-    resolved["stance"] = String(get(resolved, "stance", "Match the user's needs while preserving the active operator identity."))
-    resolved["delivery"] = _mpf_strings(get(resolved, "delivery", ["Use $(state.pacing) pacing with $(state.tone_bias) tone."]))
+    resolved["stance"] = String(get(resolved, "stance", ""))
+    resolved["delivery"] = _mpf_strings(get(resolved, "delivery", String[]))
     resolved["lexical_palette"] = _mpf_strings(get(resolved, "lexical_palette", String[]))
     resolved["avoid"] = _mpf_strings(get(resolved, "avoid", String[]))
     resolved["lexical_rule"] = String(get(resolved, "lexical_rule", get(root, "lexical_rule", "Treat palette items as optional color; never force or repeat them mechanically.")))
-    resolved["coding_style"] = String(get(resolved, "coding_style", get(root, "coding_signature", "Keep generated code correct, readable, and consistent with the active operator.")))
+    resolved["coding_style"] = String(get(resolved, "coding_style", get(root, "coding_signature", "")))
     return resolved
 end
 
@@ -120,14 +124,19 @@ function mpf_state_instructions(
     profile::AbstractDict;
     engine_context=nothing,
 )
+    # Do NOT turn global behavior-grid defaults into a second set of agent
+    # instructions. Unmapped grid coordinates belong in engine telemetry only.
+    get(profile, "source", "mpf_fallback") == "mpf_fallback" && return ""
     lines = String[
         "--- ACTIVE MPF OPERATOR STATE ---",
         "Behavior control cell: #$(state.number) [$(state.id)]. The number is authoritative; its generic behavior-grid name is diagnostic only.",
         "MPF profile: $(get(profile, "profile_name", "Operator"))",
         "MPF state: $(get(profile, "label", state.name))",
-        "Stance: $(get(profile, "stance", ""))",
-        "Expressiveness: $(round(state.expressiveness * 100; digits=1))%; pacing: $(state.pacing); memory adherence: $(state.memory_strictness).",
     ]
+    # No generic expressiveness, pacing or tone directives in the agent
+    # system message. Only authored agent text can specify delivery.
+    stance = strip(string(get(profile, "stance", "")))
+    isempty(stance) || push!(lines, "Agent-authored stance: " * stance)
 
     if engine_context isa AbstractDict
         push!(

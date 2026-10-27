@@ -92,7 +92,7 @@ check("Playwright Python package installed", pw_ok,
 
 # Chromium installed
 cr_ok = try
-    out = read(`python -c "from playwright.sync_api import sync_playwright; p=sync_playwright().start(); b=p.chromium.launch(); b.close(); p.stop(); print('ok')"`, String)
+    out = read(`python $(joinpath(@__DIR__, "playwright_preflight.py"))`, String)
     strip(out) == "ok"
 catch
     false
