@@ -30,6 +30,7 @@ Three integration paths into the engine:
 | `run_turn(message)` | A2A | Execute a turn on the running engine |
 | `ruida_status(port="COM3")` | Serial | Check Ruida controller status |
 | `ruida_send_job(...)` | Serial | Upload a job; pass `auto_start=true` to start cutting immediately |
+| `ruida_send_paths(svg \| paths, ...)` | Serial | Upload arbitrary vector artwork (SVG or polylines), auto-fit and travel-optimized; `dry_run=true` previews stats with no serial access |
 
 ---
 
@@ -201,7 +202,7 @@ Default posture is **localhost-only, no auth**. To expose this server beyond you
 ## Safety tests
 
 ```bash
-python -m pytest mcp_server/test_ruida_safety.py -q
+python -m pytest mcp_server/test_ruida_safety.py mcp_server/test_ruida_paths.py -q
 ```
 
 ---
